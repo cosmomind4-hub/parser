@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=1" />
+  <title>Утро — ритуал</title>
+  <meta name="description" content="Личный помощник для утренних техник: таймеры, чеклист, стрик и статистика." />
+  <meta name="theme-color" content="#f3b07a" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#15131a" media="(prefers-color-scheme: dark)" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" type="image/png" href="icons/favicon-64.png" />
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="Утро" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- Основной экран -->
+  <main id="app" class="app" aria-live="polite"></main>
+
+  <!-- Нижняя навигация -->
+  <nav id="tabbar" class="tabbar" aria-label="Разделы">
+    <button class="tab" data-view="home" aria-current="true">
+      <svg viewBox="0 0 24 24" class="tab-ico" aria-hidden="true"><path d="M12 3.5 4 10v10h5v-6h6v6h5V10z"/></svg>
+      <span>Утро</span>
+    </button>
+    <button class="tab" data-view="stats">
+      <svg viewBox="0 0 24 24" class="tab-ico" aria-hidden="true"><path d="M5 20V10m7 10V4m7 16v-7" stroke-width="2.4" stroke-linecap="round" fill="none"/></svg>
+      <span>Прогресс</span>
+    </button>
+    <button class="tab" data-view="settings">
+      <svg viewBox="0 0 24 24" class="tab-ico" aria-hidden="true"><circle cx="12" cy="12" r="3.2" fill="none" stroke-width="2.2"/><path d="M12 2.5v3M12 18.5v3M21.5 12h-3M5.5 12h-3M18.7 5.3l-2.1 2.1M7.4 16.6l-2.1 2.1M18.7 18.7l-2.1-2.1M7.4 7.4 5.3 5.3" stroke-width="2.2" stroke-linecap="round" fill="none"/></svg>
+      <span>Настройки</span>
+    </button>
+  </nav>
+
+  <!-- Плеер техники (поверх всего) -->
+  <div id="player" class="player" hidden></div>
+
+  <!-- Тосты -->
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <script src="techniques.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
