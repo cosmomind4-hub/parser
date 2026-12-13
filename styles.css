@@ -412,6 +412,93 @@ button, .card, .tab { transition: transform .12s var(--ease), background .2s var
 }
 .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 
+/* ── Виджет «Цель месяца» ──────────────────────────────────────────────── */
+.goal {
+  position: relative; border-radius: var(--radius); padding: 18px; margin-bottom: 14px;
+  background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow-sm); overflow: hidden;
+}
+.goal::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 4px; background: linear-gradient(90deg, var(--amber), var(--peri)); }
+.goal.won { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.goal-head { display: flex; justify-content: space-between; align-items: baseline; color: var(--text-3); font-size: 12.5px; }
+.goal-cap { font-weight: 700; letter-spacing: .03em; text-transform: uppercase; color: var(--text-2); }
+.goal-amount { font-size: 30px; font-weight: 850; letter-spacing: -.02em; margin: 8px 0 10px; font-variant-numeric: tabular-nums; }
+.goal-amount .goal-of { font-size: 16px; font-weight: 600; color: var(--text-3); }
+.goal-bar { height: 10px; border-radius: 6px; background: var(--track); overflow: hidden; }
+.goal-bar > i { display: block; height: 100%; border-radius: 6px; background: linear-gradient(90deg, var(--amber), var(--coral)); transition: width .6s var(--ease); }
+.goal.won .goal-bar > i { background: linear-gradient(90deg, #42b983, #2fae6a); }
+.goal-meta { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 12px 0; color: var(--text-2); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.goal-actions { display: flex; gap: 10px; }
+.goal-btn { flex: 1; padding: 12px; border-radius: 13px; font-weight: 700; font-size: 14.5px; background: var(--accent); color: var(--on-accent); }
+.goal-btn.ghost { background: var(--surface-2); color: var(--text); border: 1px solid var(--line); }
+.ifthen-pin { margin-top: 14px; padding: 11px 13px; border-radius: 12px; background: color-mix(in srgb, var(--accent) 10%, var(--surface-2)); border: 1px solid color-mix(in srgb, var(--accent) 22%, transparent); font-size: 13px; line-height: 1.45; color: var(--text-2); }
+
+/* ── Карточка вечернего чек-ина / шага дня ─────────────────────────────── */
+.checkin-card { display: block; width: 100%; text-align: left; border-radius: var(--radius-sm); padding: 14px 16px; margin-bottom: 14px; border: 1px solid var(--line); background: var(--surface); box-shadow: var(--shadow-sm); }
+.checkin-card.pending { background: linear-gradient(135deg, color-mix(in srgb, var(--peri) 18%, var(--surface)), var(--surface)); border-color: color-mix(in srgb, var(--peri) 30%, var(--line)); }
+.checkin-card.nudge { border-style: dashed; }
+.checkin-card .ci-top { font-size: 12px; font-weight: 700; letter-spacing: .02em; text-transform: uppercase; color: var(--text-3); }
+.checkin-card .ci-action { font-size: 15.5px; font-weight: 650; margin-top: 4px; line-height: 1.35; }
+.checkin-card .ci-cta { margin-top: 8px; font-size: 13.5px; font-weight: 700; color: var(--accent); }
+.checkin-card .ci-note { margin-top: 6px; font-size: 13px; color: var(--text-2); }
+.checkin-card.done-yes { border-left: 3px solid #2fae6a; }
+.checkin-card.done-no { border-left: 3px solid #d9896a; opacity: .85; }
+
+/* ── Обязательство дня в плеере ────────────────────────────────────────── */
+.commit-hint { color: var(--text-3); font-size: 13px; margin-top: 14px; }
+.done-action { margin-top: 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 11px 15px; font-size: 14.5px; font-weight: 600; max-width: 320px; }
+
+/* поднятие планки */
+.raisebar-warn { margin-top: 10px; color: #d9733f; font-size: 13.5px; font-weight: 600; }
+.field-cap { display: block; font-size: 13px; color: var(--text-2); margin: 0 0 6px 2px; }
+.money-inp { width: 100%; font-family: inherit; font-size: 22px; font-weight: 750; color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 13px; padding: 13px 15px; outline: none; font-variant-numeric: tabular-nums; }
+.money-inp:focus { border-color: var(--pcolor, var(--accent)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--pcolor, var(--accent)) 20%, transparent); }
+
+/* ── Модальное окно (нижний лист) ──────────────────────────────────────── */
+.sheet-wrap { position: fixed; inset: 0; z-index: 90; display: flex; align-items: flex-end; justify-content: center; }
+.sheet-scrim { position: absolute; inset: 0; background: var(--scrim); opacity: 0; transition: opacity .25s; }
+.sheet-wrap.show .sheet-scrim { opacity: 1; }
+.sheet { position: relative; width: 100%; max-width: var(--maxw); background: var(--surface); border-radius: 24px 24px 0 0; padding: 10px 22px calc(env(safe-area-inset-bottom) + 22px); box-shadow: 0 -16px 40px -16px rgba(0,0,0,.4); transform: translateY(100%); transition: transform .3s var(--ease); max-height: 92dvh; overflow-y: auto; }
+.sheet-wrap.show .sheet { transform: none; }
+.sheet-grip { width: 40px; height: 4px; border-radius: 4px; background: var(--line); margin: 2px auto 14px; }
+.sheet-h { font-size: 22px; font-weight: 800; margin: 0 0 6px; letter-spacing: -.01em; }
+.sheet-sub { color: var(--text-2); font-size: 14px; margin: 0 0 16px; line-height: 1.5; }
+.sheet .field { margin-bottom: 16px; }
+.sheet .ta { width: 100%; font-family: inherit; font-size: 16px; color: var(--text); background: var(--surface-2); border: 1px solid var(--line); border-radius: 13px; padding: 12px 14px; resize: none; outline: none; line-height: 1.45; }
+.sheet .ta:focus { border-color: var(--accent); }
+.sheet-btn { width: 100%; padding: 15px; border-radius: 15px; font-size: 16px; font-weight: 750; background: var(--accent); color: var(--on-accent); }
+.sheet-btn.danger-soft { background: var(--surface-2); color: var(--text); border: 1px solid var(--line); }
+.ci-btns { display: flex; gap: 10px; }
+.ci-btns .sheet-btn { flex: 1; }
+.ci-quote { background: var(--surface-2); border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 12px; padding: 13px 15px; font-size: 15.5px; font-weight: 600; margin-bottom: 16px; }
+.ifthen-box { background: color-mix(in srgb, var(--accent) 8%, var(--surface-2)); border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--line)); border-radius: 14px; padding: 14px; margin-bottom: 18px; }
+.ifthen-cap { font-weight: 700; font-size: 13.5px; margin-bottom: 10px; }
+.ifthen-note { color: var(--text-3); font-size: 12.5px; margin-top: 8px; }
+
+/* ── Месячный график дохода ────────────────────────────────────────────── */
+.mchart { display: flex; align-items: flex-end; gap: 10px; height: 160px; padding-top: 6px; }
+.mc-col { flex: 1; display: flex; flex-direction: column; align-items: center; height: 100%; justify-content: flex-end; min-width: 0; }
+.mc-bars { position: relative; width: 100%; max-width: 40px; flex: 1; display: flex; align-items: flex-end; }
+.mc-fact { width: 100%; border-radius: 7px 7px 2px 2px; background: color-mix(in srgb, var(--text-3) 50%, var(--surface)); transition: height .5s var(--ease); }
+.mc-fact.ok { background: linear-gradient(to top, var(--amber), var(--coral)); }
+.mc-plan { position: absolute; left: -3px; right: -3px; height: 0; border-top: 2px dashed var(--peri); }
+.mc-col.cur .mc-bars { outline: 2px solid color-mix(in srgb, var(--accent) 40%, transparent); outline-offset: 3px; border-radius: 4px; }
+.mc-val { font-size: 11.5px; font-weight: 700; margin-top: 7px; font-variant-numeric: tabular-nums; }
+.mc-lbl { font-size: 11px; color: var(--text-3); text-transform: capitalize; margin-top: 2px; }
+.mc-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 14px; color: var(--text-3); font-size: 12px; }
+.mc-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.mc-dot { width: 11px; height: 11px; border-radius: 3px; background: color-mix(in srgb, var(--text-3) 50%, var(--surface)); }
+.mc-dot.ok { background: var(--coral); }
+.mc-line { width: 14px; height: 0; border-top: 2px dashed var(--peri); }
+
+.stat-box.warn { border-color: color-mix(in srgb, #d9733f 50%, var(--line)); }
+.stat-box.warn .sb-lbl { color: #d9733f; font-weight: 600; }
+
+/* чипы и гайд установки */
+.chip { flex: none; padding: 9px 14px; border-radius: 11px; background: var(--surface-2); border: 1px solid var(--line); font-weight: 650; font-size: 13.5px; color: var(--text); }
+.install-guide .guide-steps { padding: 2px 16px 16px; }
+.guide-steps .gs { font-size: 13px; color: var(--text-2); line-height: 1.5; padding: 7px 0; border-top: 1px solid var(--line); }
+.guide-steps .gs b { color: var(--text); }
+
 /* утилиты */
 .hidden { display: none !important; }
 @media (prefers-reduced-motion: reduce) {
