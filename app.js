@@ -28,6 +28,18 @@
   const DEFAULT_IFTHEN = "ЕСЛИ получил результат и захотелось сбавить → ТО сразу ставлю следующую планку и делаю один шаг";
   const DEFAULT_TARGET = 1000000;
 
+  // Строка дня на главной (индекс = день недели, пн→вс). В духе Конора, не цитаты.
+  const DAY_LINES = [
+    "Новая неделя. Пол прежний, планка выше.",
+    "Уверенность — это сделанное. Добавь сегодня один факт.",
+    "Середина недели — место, где средние сбавляют. Ты не средний.",
+    "Тянет выдохнуть? Это сигнал поднять планку.",
+    "Закрой неделю так, чтобы в понедельник стартовать с нового пола.",
+    "Чемпион тренируется и в день без боя. Один шаг.",
+    "Спасибо за взятое. Завтра берём следующее.",
+  ];
+  const dayLine = () => DAY_LINES[(new Date().getDay() + 6) % 7];
+
   /* ── Даты ───────────────────────────────────────────────────────────────── */
   const pad = (n) => String(n).padStart(2, "0");
   const keyOf = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -237,6 +249,7 @@
       <header class="greeting">
         <h1 class="hello">${greeting()}</h1>
         <div class="date">${esc(prettyDate(tdy))}</div>
+        <div class="day-line">${esc(dayLine())}</div>
       </header>`;
 
     html += goalWidget();
@@ -272,7 +285,7 @@
       </section>`;
     }
 
-    html += `<div class="app-foot">Достигнутый уровень — новый пол, а не потолок</div>`;
+    html += `<div class="app-foot">Благодарен за взятое. Голоден до следующего.</div>`;
     app.innerHTML = html;
 
     app.querySelector("[data-program]")?.addEventListener("click", (e) => { const p = PROGRAMS.find((x) => x.id === e.currentTarget.dataset.program); if (p) Player.openProgram(p); });
@@ -280,6 +293,7 @@
     app.querySelector("[data-fact]")?.addEventListener("click", openFactSheet);
     app.querySelector("[data-raise]")?.addEventListener("click", () => Player.openTechnique(byId("bar-shift")));
     app.querySelector("[data-checkin]")?.addEventListener("click", openCheckinSheet);
+    app.querySelector("[data-replay]")?.addEventListener("click", () => { const t = byId("evening-replay"); if (t) Player.openTechnique(t); });
   }
 
   function goalWidget() {
@@ -312,14 +326,15 @@
       // нет шага дня: вечером мягко подтолкнуть
       if (isEvening()) return `<button class="checkin-card nudge" data-program="${PROGRAMS[0] ? PROGRAMS[0].id : ""}">
         <div class="ci-top">Вечер · шаг дня не задан</div>
-        <div class="ci-action">Пройди утренний ритуал и возьми один шаг</div></button>`;
+        <div class="ci-action">Утро пропущено. Закрой день «Пересъёмкой» и стартуй завтра</div></button>`;
       return "";
     }
     if (ci) {
       return `<div class="checkin-card done-${ci.done ? "yes" : "no"}">
         <div class="ci-top">Шаг дня ${ci.done ? "закрыт ✓" : "не сделан"}</div>
         <div class="ci-action">${esc(action)}</div>
-        ${ci.note ? `<div class="ci-note">${esc(ci.note)}</div>` : ""}</div>`;
+        ${ci.note ? `<div class="ci-note">${esc(ci.note)}</div>` : ""}
+        ${byId("evening-replay") ? `<button class="ci-replay" data-replay>🎬 Пересъёмка дня →</button>` : ""}</div>`;
     }
     return `<button class="checkin-card pending" data-checkin>
       <div class="ci-top">${isEvening() ? "Вечерний чек-ин" : "Обязательство дня"} · нажми вечером</div>
@@ -380,7 +395,7 @@
         const s = computeStreak(); render_current_view(); toast(s > 0 ? `🔥 ${s} ${plural(s, "день", "дня", "дней")} подряд` : "Отмечено");
       });
       wrap.querySelector("#ci-no").addEventListener("click", () => {
-        setCheckin(false, note()); close(); render_current_view(); toast("Отмечено. Завтра — новый заход");
+        setCheckin(false, note()); close(); render_current_view(); toast("Отмечено. Пересними этот день вечером — завтра реванш");
       });
     });
   }
@@ -610,10 +625,10 @@
         <div class="player-top"><button class="p-close" aria-label="Закрыть">✕</button><div class="p-progress"><i style="width:100%; --pcolor:${ctx.accent}"></i></div><div class="p-count">✓</div></div>
         <div class="done-screen">
           <div class="done-emoji">${isProg ? "🌅" : (isBar ? "📈" : (slide.tech ? slide.tech.emoji : "✅"))}</div>
-          <h2>${isProg ? "Утро пройдено" : (isBar ? "Планка сдвинута" : "Готово")}</h2>
-          <p>${isBar ? `Новый уровень: ${esc(fmtMoney(goal.target))}. Пол не опускается.` : (isProg ? "Шаг дня взят. Вечером закрой его." : esc((slide.tech && slide.tech.title) || "") + " — отмечено.")}</p>
+          <h2>${isProg ? "Заряжен. Иди забирай" : (isBar ? "Планка сдвинута" : "Готово")}</h2>
+          <p>${isBar ? `Новый уровень: ${esc(fmtMoney(goal.target))}. Пол не опускается.` : (isProg ? "Заявил — теперь подтверди. Шаг дня взят, вечером закрой его." : esc((slide.tech && slide.tech.title) || "") + " — отмечено.")}</p>
           ${action ? `<div class="done-action">🎯 ${esc(action)}</div>` : ""}
-          ${streak > 0 ? `<div class="streak-pill">🔥 ${streak} ${plural(streak, "день", "дня", "дней")} подряд · не рви цепочку</div>` : ""}
+          ${streak > 0 ? `<div class="streak-pill">🔥 ${streak} ${plural(streak, "день", "дня", "дней")} подряд · чемпион не пропускает</div>` : ""}
           <button class="p-next" style="--pcolor:${ctx.accent}; max-width:280px; margin-top:22px">На главную</button>
         </div>`;
       beep(720, 0.18); haptic([15, 40, 15]);
@@ -642,7 +657,7 @@
 
       <div class="stat-ring-row">
         <div class="mini-ring"><svg viewBox="0 0 100 100"><circle class="mr-bg" cx="50" cy="50" r="${mr}" stroke-width="10"/><circle class="mr-fg" cx="50" cy="50" r="${mr}" stroke-width="10" stroke-dasharray="${mc}" stroke-dashoffset="${mc * (1 - ringPct / 100)}"/></svg><div class="mr-txt"><div class="mr-num">${ringPct}%</div><div class="mr-sub">месяц</div></div></div>
-        <div class="sr-info"><h3>${fmtMoney(goal.fact)} из ${fmtMoney(goal.target)}</h3><p>${ringPct >= 100 ? "Планка взята — сдвинь её выше 📈" : `Осталось ${fmtMoney(Math.max(0, goal.target - goal.fact))} · ${daysLeftInMonth()} дн.`}</p></div>
+        <div class="sr-info"><h3>${fmtMoney(goal.fact)} из ${fmtMoney(goal.target)}</h3><p>${ringPct >= 100 ? "Планка взята. Это пол. Ставь следующую 📈" : `Осталось ${fmtMoney(Math.max(0, goal.target - goal.fact))} · ${daysLeftInMonth()} дн.`}</p></div>
       </div>
 
       <div class="stat-grid">
@@ -816,7 +831,7 @@
     if (!("Notification" in window)) { toast("Браузер не поддерживает уведомления"); return; }
     let p = Notification.permission; if (p === "default") p = await Notification.requestPermission();
     if (p !== "granted") { toast("Уведомления не разрешены"); renderSettings(); return; }
-    showNotif("Доброе утро 🌅", "15 минут на себя — пройди утренние техники."); toast("Отправлено"); renderSettings();
+    showNotif("Вставай. Уровень сам себя не удержит 🥊", "15 минут: спасибо, заявление, кино дня, один шаг."); toast("Отправлено"); renderSettings();
   }
   async function showNotif(title, body) {
     try { const reg = await navigator.serviceWorker?.ready; if (reg && reg.showNotification) { reg.showNotification(title, { body, icon: "icons/icon-192.png", badge: "icons/icon-192.png", tag: "mr-morning" }); return; } } catch {}
@@ -828,7 +843,7 @@
     if (!settings.reminderOn || !("Notification" in window) || Notification.permission !== "granted") return;
     const [h, m] = settings.reminderTime.split(":").map(Number);
     const now = new Date(), next = new Date(); next.setHours(h, m, 0, 0); if (next <= now) next.setDate(next.getDate() + 1);
-    reminderTimer = setTimeout(() => { if (doneCountFor(todayKey()) === 0) showNotif("Доброе утро 🌅", "15 минут на себя — пройди утренние техники."); scheduleReminder(); }, Math.min(next - now, 2 ** 31 - 1));
+    reminderTimer = setTimeout(() => { if (doneCountFor(todayKey()) === 0) showNotif("Вставай. Уровень сам себя не удержит 🥊", "15 минут: спасибо, заявление, кино дня, один шаг."); scheduleReminder(); }, Math.min(next - now, 2 ** 31 - 1));
   }
   function doReset() {
     if (!confirm("Удалить весь прогресс, журнал, стрик и цель? Это необратимо.")) return;
