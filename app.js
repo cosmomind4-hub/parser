@@ -10,7 +10,7 @@
   const byId = (id) => TECHNIQUES.find((t) => t.id === id);
 
   /* ── Хранилище ──────────────────────────────────────────────────────────── */
-  const K = { settings: "mr.settings", history: "mr.history", journal: "mr.journal", goal: "mr.goal" };
+  const K = { settings: "mr.settings", history: "mr.history", journal: "mr.journal", goal: "mr.goal", affirm: "mr.affirmations" };
   const read = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
   const write = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
 
@@ -127,6 +127,41 @@
     saveJournal();
   }
   function lastAnswers(techId) { const e = journal.find((j) => j.techId === techId); return e ? e.values : null; }
+
+  /* ── Аффирмации (свои, редактируемые) ──────────────────────────────────────── */
+  // Образец берём из scheme-шагов техники "affirmations" — единый источник текста.
+  function defaultAffirmations() {
+    const t = byId("affirmations"); if (!t) return [];
+    const out = [];
+    for (const s of t.steps) if (s.type === "scheme" && Array.isArray(s.cards)) for (const c of s.cards) out.push(c.text);
+    return out;
+  }
+  function hasCustomAffirmations() { const a = read(K.affirm, null); return Array.isArray(a) && a.length > 0; }
+  function getAffirmations() { const a = read(K.affirm, null); return (Array.isArray(a) && a.length) ? a : defaultAffirmations(); }
+  function saveAffirmations(arr) { write(K.affirm, arr); }
+  function openAffirmEditor(onSaved) {
+    const list = getAffirmations();
+    openModal(`
+      <div class="sheet-grip"></div>
+      <h2 class="sheet-h">Мои аффирмации</h2>
+      <p class="sheet-sub">По одной на строке. Читаешь их вслух в технике. Пустые строки не сохраняются.</p>
+      <label class="field"><textarea id="af-ta" rows="8" class="ta">${esc(list.join("\n"))}</textarea></label>
+      <div class="ci-btns">
+        <button class="sheet-btn danger-soft" id="af-reset">Вернуть образец</button>
+        <button class="sheet-btn" id="af-save">Сохранить</button>
+      </div>
+    `, (wrap, close) => {
+      wrap.querySelector("#af-ta").focus();
+      wrap.querySelector("#af-save").addEventListener("click", () => {
+        const arr = wrap.querySelector("#af-ta").value.split("\n").map((s) => s.trim()).filter(Boolean);
+        if (!arr.length) { toast("Добавь хотя бы одну строку"); return; }
+        saveAffirmations(arr); close(); toast("Аффирмации сохранены"); if (onSaved) onSaved();
+      });
+      wrap.querySelector("#af-reset").addEventListener("click", () => {
+        localStorage.removeItem(K.affirm); close(); toast("Вернул образец"); if (onSaved) onSaved();
+      });
+    });
+  }
 
   /* ── Оценка длительности ────────────────────────────────────────────────── */
   function estimateSeconds(steps) {
@@ -486,6 +521,7 @@
         if (slide.step.type === "timer") runTimer(slide.step);
         else if (slide.step.type === "breath") runBreath(slide.step);
         else if (slide.step.type === "prompt") setTimeout(() => root.querySelector(".fields textarea,.fields input")?.focus(), 350);
+        else if (slide.step.type === "affirm") root.querySelector("[data-afedit]")?.addEventListener("click", () => openAffirmEditor(() => render()));
       }
     }
 
@@ -526,6 +562,11 @@
         case "example": return { html: `<h1 class="p-h1">Как это выглядит</h1><div class="quote">${step.meta ? `<div class="q-meta">${esc(step.meta)}</div>` : ""}<div class="q-body">${esc(step.body)}</div></div>` };
         case "try": return { html: `<h1 class="p-h1">${esc(step.title || "Попробуй")}</h1><div class="try-card"><div class="ty-body">${esc(step.body)}</div></div>` };
         case "research": return { html: `<h1 class="p-h1">${esc(step.title || "Что показало исследование")}</h1><div class="study">${step.subtitle ? `<div class="st-sub">${esc(step.subtitle)}</div>` : ""}<div class="st-body">${esc(step.body)}</div>${step.chart ? chartHTML(step.chart) : ""}${step.source ? `<div class="st-source">Источник: <b>${esc(step.source)}</b></div>` : ""}</div>` };
+        case "affirm": {
+          const list = getAffirmations();
+          const items = list.map((s, i) => `<div class="af-line"><span class="af-num">${i + 1}</span><div class="af-text">${esc(s)}</div></div>`).join("");
+          return { html: `<h1 class="p-h1">${esc(step.title || "Мои аффирмации")}</h1>${step.note ? `<p class="prompt-note">${esc(step.note)}</p>` : ""}<div class="af-list">${items || `<div class="empty-note">Список пуст — добавь свои.</div>`}</div><button class="af-edit" data-afedit>✏️ Редактировать</button>` };
+        }
         case "timer": return { html: timerHTML(step), footLabel: "Дальше", footGhost: true };
         case "breath": return { html: breathHTML(step), footLabel: "Дальше", footGhost: true };
         case "raisebar": {
@@ -745,6 +786,8 @@
           <button class="chip" id="edit-goal">Изменить</button></div>
         <div class="set-row"><div class="sr-main"><div class="sr-title">План «если-то»</div><div class="sr-desc">${esc(goal.ifThen)}</div></div>
           <button class="chip" id="edit-ifthen">Изменить</button></div>
+        <div class="set-row"><div class="sr-main"><div class="sr-title">Мои аффирмации</div><div class="sr-desc">${hasCustomAffirmations() ? `${getAffirmations().length} ${plural(getAffirmations().length, "своя", "свои", "своих")} · читаешь вслух в технике` : "образец — можно переписать под себя"}</div></div>
+          <button class="chip" id="edit-affirm">Изменить</button></div>
       </div>
 
       <div class="set-group">
@@ -781,6 +824,7 @@
 
     document.getElementById("edit-goal").addEventListener("click", editGoalSheet);
     document.getElementById("edit-ifthen").addEventListener("click", editIfThenSheet);
+    document.getElementById("edit-affirm").addEventListener("click", () => openAffirmEditor(renderSettings));
     document.getElementById("rem-on").addEventListener("change", onReminderToggle);
     document.getElementById("rem-time").addEventListener("change", (e) => { settings.reminderTime = e.target.value; saveSettings(); scheduleReminder(); renderSettings(); toast("Время сохранено"); });
     document.getElementById("rem-test").addEventListener("click", testNotification);

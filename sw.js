@@ -1,5 +1,5 @@
 /* Утро — ритуал · сервис-воркер (офлайн-кеш) */
-const CACHE = "utro-v3";
+const CACHE = "utro-v4";
 const ASSETS = [
   "./",
   "index.html",

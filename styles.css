@@ -241,6 +241,14 @@ button, .card, .tab { transition: transform .12s var(--ease), background .2s var
 }
 .scheme-note { color: var(--text-3); font-size: 13.5px; margin-top: 12px; }
 
+/* Свои аффирмации (шаг affirm) */
+.af-list { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.af-line { display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px; border-radius: var(--radius-sm); background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow-sm); }
+.af-line .af-num { flex: none; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 750; color: var(--pcolor, var(--accent)); background: color-mix(in srgb, var(--pcolor, var(--accent)) 14%, transparent); }
+.af-line .af-text { font-size: 15px; font-weight: 600; line-height: 1.4; }
+.af-edit { margin-top: 14px; align-self: flex-start; font-size: 13.5px; font-weight: 700; color: var(--pcolor, var(--accent)); background: none; border: none; padding: 6px 2px; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.af-edit:active { opacity: .6; }
+
 /* блок: пример / цитата */
 .quote {
   background: var(--surface); border: 1px solid var(--line); border-left: 3px solid var(--pcolor, var(--accent));
