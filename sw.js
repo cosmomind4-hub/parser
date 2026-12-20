@@ -1,11 +1,12 @@
 /* Утро — ритуал · сервис-воркер (офлайн-кеш) */
-const CACHE = "utro-v4";
+const CACHE = "utro-v5";
 const ASSETS = [
   "./",
   "index.html",
   "styles.css",
   "app.js",
   "techniques.js",
+  "content.js",
   "manifest.webmanifest",
   "icons/icon-192.png",
   "icons/icon-512.png",
