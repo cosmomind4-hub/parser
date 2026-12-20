@@ -1,5 +1,5 @@
 /* Утро — ритуал · сервис-воркер (офлайн-кеш) */
-const CACHE = "utro-v8";
+const CACHE = "utro-v9";
 // Оболочка — обязательна: без неё приложение не поднимется офлайн.
 const ASSETS = [
   "./",
@@ -20,13 +20,24 @@ const ASSETS = [
 // не встало целиком, владелец остался на старой сборке. Качаем отдельно и
 // необязательно, а если не вышло — плеер докачает сам при первом включении.
 const AUDIO = "audio/walkout.m4a";
+// Дорожки голоса — те же 7 МБ и та же логика: докачиваем после оболочки, а если
+// какая-то не дошла, утро просто идёт по тексту и таймерам.
+const VOICE = [
+  "01-settle", "01-quiet", "02-g1", "02-g2", "02-g3", "03-affirm",
+  "04-work", "04-reward", "05-dream", "05-obstacle", "05-plan", "05-rehearse",
+  "06-track", "06-move", "06-voice", "06-peak",
+].map((n) => `audio/voice/v/${n}.m4a`);
+
+const MEDIA = [AUDIO].concat(VOICE);
 
 self.addEventListener("install", (e) => {
-  e.waitUntil(
-    caches.open(CACHE)
-      .then((c) => c.addAll(ASSETS).then(() => { c.add(AUDIO).catch(() => {}); }))
-      .then(() => self.skipWaiting())
-  );
+  // Оболочка — критична: не встала, значит обновление не встало.
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()));
+  // Звук качается своим заходом: воркер живёт, пока он идёт, но ни один
+  // сорвавшийся файл установку не валит.
+  e.waitUntil(caches.open(CACHE)
+    .then((c) => Promise.all(MEDIA.map((u) => c.add(u).catch(() => {}))))
+    .catch(() => {}));
 });
 
 self.addEventListener("activate", (e) => {
@@ -88,8 +99,8 @@ self.addEventListener("fetch", (e) => {
   if (req.method !== "GET") return;
   const url = new URL(req.url);
   if (url.origin !== location.origin) return;
-  // Режем только свой трек: чужой файл с Range не должен оседать в кеше утра.
-  if (req.headers.has("range") && url.pathname.endsWith("/" + AUDIO)) {
+  // Режем только своё аудио: чужой файл с Range не должен оседать в кеше утра.
+  if (req.headers.has("range") && MEDIA.some((m) => url.pathname.endsWith("/" + m))) {
     e.respondWith(rangeResponse(e).catch(() => fetch(req)));
     return;
   }

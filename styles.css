@@ -662,3 +662,25 @@ button, .card, .tab { transition: transform .12s var(--ease), background .2s var
 .trk-time { display: flex; justify-content: space-between; margin-top: 7px; font-size: 12px; opacity: .62; font-variant-numeric: tabular-nums; }
 .trk-err[hidden] { display: none; }
 .trk-err { margin: 10px auto 0; max-width: 420px; font-size: 13px; color: #d9534f; text-align: center; }
+
+/* ── v5: аудио-утро — полоска трека, предупреждение об озвучке ──────────── */
+.track-strip {
+  display: flex; align-items: center; gap: 10px;
+  margin: 0 0 16px; padding: 10px 14px;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 14px;
+}
+.ts-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--accent); flex: none; animation: ts-pulse 1.6s ease-in-out infinite; }
+@keyframes ts-pulse { 0%, 100% { opacity: 1 } 50% { opacity: .35 } }
+@media (prefers-reduced-motion: reduce) { .ts-dot { animation: none } }
+.ts-txt { flex: 1 1 auto; font-size: 13.5px; font-weight: 600; }
+.voice-warn {
+  margin: 0 0 14px; padding: 11px 13px; border-radius: 12px;
+  background: color-mix(in srgb, var(--accent) 13%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--accent) 34%, transparent);
+  font-size: 13px; line-height: 1.45;
+}
+.voice-warn .chip { margin-top: 8px; }
+.voice-row { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.voice-file { flex: 1 1 auto; font-size: 13px; font-family: ui-monospace, Menlo, monospace; opacity: .8; }
+/* Ведомый экран: смотреть не на что, поэтому кольцо крупнее и выше */
+.p-stage .timer-wrap + .p-body-txt { margin-top: 18px; }

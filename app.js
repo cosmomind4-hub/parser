@@ -44,7 +44,14 @@
   function monthTitle(mk) { const [y, m] = mk.split("-").map(Number); const s = new Date(y, m - 1, 1).toLocaleDateString("ru-RU", { month: "long", year: "numeric" }); return s.charAt(0).toUpperCase() + s.slice(1); }
   function monthShort(mk) { const [y, m] = mk.split("-").map(Number); return new Date(y, m - 1, 1).toLocaleDateString("ru-RU", { month: "short" }); }
 
-  function dayRec(k) { return history[k] || (history[k] = { done: {}, program: 0 }); }
+  // Запись дня могла прийти из копии или старой версии без поля done —
+  // тогда отметка техники падала. Достраиваем на месте.
+  function dayRec(k) {
+    const r = history[k] || (history[k] = {});
+    if (!r.done || typeof r.done !== "object") r.done = {};
+    if (typeof r.program !== "number") r.program = 0;
+    return r;
+  }
   function isDone(techId, k = todayKey()) { return !!(history[k] && history[k].done && history[k].done[techId]); }
   function doneCountFor(k) { const r = history[k]; return r && r.done ? Object.keys(r.done).length : 0; }
   function markDone(techId) { const r = dayRec(todayKey()); if (!r.done[techId]) { r.done[techId] = Date.now(); saveHistory(); } }
@@ -151,8 +158,9 @@
      экране и под него же бьёшь по воздуху. Поэтому аудио живёт отдельно от
      экранов плеера и глохнет только на «Гонге» или когда ты вышел. ───────── */
   const TRACK_SRC = "audio/walkout.m4a";
+  const VOICE_DIR = "audio/voice/";
   const Track = (function () {
-    let el = null, subs = [];
+    let el = null, subs = [], keep = false;
     function node() {
       if (!el) {
         el = new Audio(TRACK_SRC);
@@ -179,11 +187,72 @@
         fire();
       },
       seek(frac) { const a = node(); const d = a.duration; if (isFinite(d) && d > 0) { a.currentTime = Math.max(0, Math.min(d, d * frac)); fire(); } },
-      stop() { if (el) { el.pause(); el.currentTime = 0; } fire(); },
+      stop() { if (el) { el.pause(); el.currentTime = 0; } keep = false; fire(); },
+      // Трек играет под голос: пока говорит тренер, музыку приглушаем, иначе
+      // слов не разобрать. На «Пике» — наоборот, полная громкость.
+      gain(v) { if (el) el.volume = Math.max(0, Math.min(1, v)); },
+      async start() { const a = node(); if (a.paused || a.ended) { try { await a.play(); } catch { fire(); } } fire(); },
+      pause() { if (el && !el.paused) { el.pause(); fire(); return true; } return false; },
+      async resume() { if (el && el.paused && el.currentTime > 0) { try { await el.play(); } catch {} fire(); } },
+      // «Выход под трек» заканчивается тем, что он встаёт и идёт работать под эту
+      // же музыку. Поэтому с такого шага трек переживает и «Гонг», и закрытие.
+      keepAlive(on) { keep = !!on; },
+      kept: () => keep,
       on(f) { subs.push(f); return () => { subs = subs.filter((x) => x !== f); }; },
     };
   })();
   const fmtClockSec = (s) => { s = Math.max(0, Math.round(s || 0)); return `${Math.floor(s / 60)}:${pad(s % 60)}`; };
+
+  /* ── Голос тренера ────────────────────────────────────────────────────────
+     Утро ведёт дорожка в наушниках, экран — вспомогательный. Файла может не
+     быть (их кладут в audio/voice/ отдельно) — тогда шаг работает как обычный
+     текст с таймером, и ничего не ломается. ───────────────────────────────── */
+  const Voice = (function () {
+    let el = null, done = null, bad = {}, file = "", turn = 0;
+    function node() {
+      if (!el) {
+        el = new Audio();
+        el.preload = "auto";
+        const fin = () => { Track.gain(1); const f = done; done = null; if (f) try { f(); } catch {} };
+        el.addEventListener("ended", fin);
+        el.addEventListener("error", () => { if (file) bad[file] = true; fin(); });
+      }
+      return el;
+    }
+    return {
+      // true, если дорожка действительно пошла: вызывающий по этому решает,
+      // ждать ли её конца.
+      async play(src, onDone, opts) {
+        if (!src || bad[src]) return false;
+        const duck = !(opts && opts.loud);
+        const a = node();
+        // Каждый запуск — свой номер. Отменённый play() отклоняется уже после
+        // того, как следующий шаг повесил свой done: без номера его ответ
+        // обнулил бы чужой коллбэк, и шаг завис бы молча.
+        const my = ++turn;
+        file = src; done = onDone || null;
+        a.src = VOICE_DIR + src;
+        Track.gain(duck ? 0.3 : 1);
+        try { await a.play(); return my === turn; }
+        catch (err) {
+          if (my !== turn) return false;                 // нас уже сменили — молчим
+          // Прерванный play() — не сломанный файл: в чёрный список не пишем,
+          // иначе один свайп глушил бы дорожку до перезапуска приложения.
+          if (!err || err.name !== "AbortError") bad[src] = true;
+          Track.gain(1); done = null; return false;
+        }
+      },
+      pause() { if (el && !el.paused) { el.pause(); return true; } return false; },
+      async resume() { if (el && el.paused && el.src) { try { await el.play(); } catch {} } },
+      stop() { turn++; done = null; if (el) { el.pause(); try { el.removeAttribute("src"); el.load(); } catch {} } Track.gain(1); },
+      failed: (src) => !!bad[src],
+      playing: () => !!el && !el.paused && !el.ended,
+    };
+  })();
+  // Озвучка включается в Настройках: иногда наушников нет, и тогда утро должно
+  // проходиться молча, по тексту и таймерам.
+  const voiceFileFor = (step) => (C.pref("voiceLead") && step && step.voice && !Voice.failed(step.voice)) ? step.voice : "";
+  const isLedStep = (step) => !!(step && (step.voice || step.seconds));
 
   /* ── Личные списки ─────────────────────────────────────────────────────────── */
   const getAffirmations = () => C.affirmations();
@@ -195,12 +264,22 @@
       <div class="sheet-grip"></div>
       <h2 class="sheet-h">Мои аффирмации</h2>
       <p class="sheet-sub">По одной на строке. Весь список читаешь вслух на экране «В полный голос» и в технике «Аффирмации». Пустые строки не сохраняются.</p>
+      ${C.voiceStale("affirmations") ? `<div class="voice-warn">Озвучка не совпадает с этим списком: голос называет другие формулы. Либо подставь текст озвучки, либо выгрузи новый и перезапиши дорожки <b>v/03-affirm.m4a</b> и <b>v/06-voice.m4a</b>.</div>` : ""}
       <label class="field"><textarea id="af-ta" rows="9" class="ta">${esc(getAffirmations().join("\n"))}</textarea></label>
       <div class="ci-btns">
         <button class="sheet-btn danger-soft" id="af-reset">Вернуть образец</button>
         <button class="sheet-btn" id="af-save">Сохранить</button>
       </div>
+      ${C.voiceStale("affirmations") ? `<button class="af-edit" id="af-voice">🎧 Взять текст озвучки</button>
+                 <button class="af-edit" id="af-export">⬇ Выгрузить текст для новой озвучки</button>` : ""}
     `, (wrap, close) => {
+      wrap.querySelector("#af-voice")?.addEventListener("click", () => {
+        C.useVoiceText("affirmations"); close(); toastUndo("Текст взят из озвучки", onSaved); if (onSaved) onSaved();
+      });
+      wrap.querySelector("#af-export")?.addEventListener("click", () => {
+        exportVoiceText("affirmations", wrap.querySelector("#af-ta").value.split("\n").map((x) => x.trim()).filter(Boolean));
+        close();
+      });
       wrap.querySelector("#af-ta").focus();
       wrap.querySelector("#af-save").addEventListener("click", () => {
         const arr = wrap.querySelector("#af-ta").value.split("\n").map((s) => s.trim()).filter(Boolean);
@@ -236,6 +315,65 @@
         C.resetDayLines(); close(); toastUndo("Вернул образец", onSaved); if (onSaved) onSaved();
       });
     });
+  }
+
+  /* Образ цели — его картина лучшей жизни, по ней записана дорожка «ради чего».
+     Если текст разошёлся с голосом, честно говорим об этом и даём два выхода:
+     подставить текст озвучки или оставить свой и переозвучить. */
+  function openVisionEditor(onSaved) {
+    const stale = C.voiceStale("vision");
+    openModal(`
+      <div class="sheet-grip"></div>
+      <h2 class="sheet-h">Образ цели</h2>
+      <p class="sheet-sub">Твоя картина, твоими словами. По ней идёт дорожка «Увидь, ради чего» в «Кино дня».</p>
+      ${stale ? `<div class="voice-warn">Озвучка не совпадает с этим текстом: голос говорит старое. Либо подставь текст озвучки, либо выгрузи новый и перезапиши дорожку <b>v/04-reward.m4a</b>.</div>` : ""}
+      <label class="field"><span class="field-cap">Что ты видишь</span>
+        <textarea rows="6" class="ta" id="vi-text">${esc(C.vision() || "")}</textarea></label>
+      <div class="ci-btns">
+        <button class="sheet-btn danger-soft" id="vi-reset">Вернуть образец</button>
+        <button class="sheet-btn" id="vi-save">Сохранить</button>
+      </div>
+      ${stale ? `<button class="af-edit" id="vi-voice">🎧 Взять текст озвучки</button>
+                 <button class="af-edit" id="vi-export">⬇ Выгрузить текст для новой озвучки</button>` : ""}
+    `, (wrap, close) => {
+      wrap.querySelector("#vi-save").addEventListener("click", () => {
+        const v = wrap.querySelector("#vi-text").value.trim();
+        if (!v) { toast("Текст пустой"); return; }
+        C.setVision(v); close(); toastUndo("Образ цели сохранён", onSaved); if (onSaved) onSaved();
+      });
+      wrap.querySelector("#vi-reset").addEventListener("click", () => {
+        C.resetVision(); close(); toastUndo("Вернул образец", onSaved); if (onSaved) onSaved();
+      });
+      wrap.querySelector("#vi-voice")?.addEventListener("click", () => {
+        C.useVoiceText("vision"); close(); toastUndo("Текст взят из озвучки", onSaved); if (onSaved) onSaved();
+      });
+      wrap.querySelector("#vi-export")?.addEventListener("click", () => {
+        exportVoiceText("vision", wrap.querySelector("#vi-text").value);
+        close();
+      });
+    });
+  }
+
+  /* «Заказать новую озвучку» — это выгрузить текст, с которого её записывать.
+     Файл он отдаёт туда, где делается голос, и кладёт результат в audio/voice/. */
+  function exportVoiceText(kind, draft) {
+    // Берём то, что он написал прямо сейчас: кнопку жмут ради свежего текста,
+    // а сохранить его он мог и не успеть.
+    const list = kind === "affirmations"
+      ? (Array.isArray(draft) && draft.length ? draft : C.affirmations())
+      : null;
+    const text = kind === "vision" ? (typeof draft === "string" && draft.trim() ? draft.trim() : C.vision()) : "";
+    const lines = kind === "affirmations"
+      ? ["Дорожка: v/03-affirm.m4a и v/06-voice.m4a", "Голос называет каждую формулу дважды, с паузой под шёпот.", ""]
+          .concat(list.map((x, i) => `${i + 1}) ${x}`))
+      : ["Дорожка: v/04-reward.m4a", "Голос ведёт по этой картине, медленно, с паузами.", "", text];
+    const blob = new Blob([lines.join("\n")], { type: "text/plain;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `utro-ozvuchka-${kind}.txt`;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    toast("Текст выгружен");
   }
 
   function openTrackEditor(onSaved) {
@@ -385,9 +523,24 @@
         <label class="ed-check"><input type="checkbox" data-fk="remember" data-fid="${f.id}" ${f.prefill !== "none" ? "checked" : ""}> помнить прошлый ответ</label>
       </div>`; }).join("");
 
-    const secs = step.type === "timer" ? `
+    const secs = (step.type === "timer" || step.seconds !== undefined || src.seconds !== undefined) ? `
       <label class="field"><span class="field-cap">Таймер, секунд (5–600)</span>
         <input class="inp" inputmode="numeric" data-sk-num="seconds" value="${step.seconds || 60}"></label>` : "";
+    // Озвучка: видно, какая дорожка играет, и её можно снять — тогда экран
+    // снова обычный текст с таймером. Сам файл кладётся в audio/voice/.
+    const vsrc = step.voiceOf;
+    const stale = vsrc ? C.voiceStale(vsrc) : false;
+    const voice = (step.voice || src.voice) ? `
+      <div class="ed-group"><span class="field-cap">Озвучка</span>
+        <div class="voice-row">
+          <span class="voice-file">${step.voice ? esc(step.voice) : "снята"}</span>
+          <button class="chip ghost" id="ed-voice-toggle">${step.voice ? "снять" : "вернуть"}</button>
+        </div>
+        ${stale ? `<div class="voice-warn">Озвучка не совпадает с текстом: ${vsrc === "vision" ? "образ цели" : "список аффирмаций"} правился после записи.
+          <button class="chip ghost" id="ed-voice-export">⬇ выгрузить текст</button></div>` : ""}
+        <label class="field"><span class="field-cap">Тишина после дорожки, секунд (0–600)</span>
+          <input class="inp" inputmode="numeric" data-sk-num="hold" value="${step.hold == null ? 0 : step.hold}"></label>
+      </div>` : "";
     const cyc = step.type === "breath" ? `
       <label class="field"><span class="field-cap">Циклов дыхания</span>
         <input class="inp" inputmode="numeric" data-sk-num="cycles" value="${step.cycles || 1}"></label>
@@ -398,7 +551,7 @@
       <div class="sheet-grip"></div>
       <h2 class="sheet-h">Этот экран</h2>
       <p class="sheet-sub">${esc(tech.title)} · ${esc(C.STEP_TYPE_LABELS[step.type] || step.type)}${own ? " · свой" : (C.stepEdited(tech.id, step.id) ? " · изменён" : "")}</p>
-      ${txt}${cards}${secs}${cyc}
+      ${txt}${cards}${secs}${voice}${cyc}
       ${canFields ? `<div class="ed-group"><span class="field-cap">Поля ввода</span>${fields}
         <button class="chip" id="ed-addfield">＋ Добавить поле</button></div>` : ""}
       <label class="ed-check"><input type="checkbox" id="ed-inprog" ${C.inProgram(step) ? "checked" : ""}> показывать в программах</label>
@@ -422,6 +575,7 @@
         wrap.querySelectorAll("[data-sk-num]").forEach((el) => {
           let n = parseInt(el.value, 10) || 0;
           if (el.dataset.skNum === "seconds") n = Math.max(5, Math.min(600, n));
+          else if (el.dataset.skNum === "hold") n = Math.max(0, Math.min(600, n));
           else n = Math.max(1, Math.min(60, n));
           patch[el.dataset.skNum] = n;
         });
@@ -489,6 +643,12 @@
         reopen(() => C.deleteField(tech.id, step.id, b.dataset.fdel));
       }));
       wrap.querySelector("#ed-addfield")?.addEventListener("click", () => reopen(() => C.addField(tech.id, step.id)));
+      wrap.querySelector("#ed-voice-toggle")?.addEventListener("click", () => {
+        // Снять дорожку — значит вернуть обычный текстовый экран; вернуть —
+        // отдать ключ исходнику, тот подставит файл релиза обратно.
+        reopen(() => C.patchStep(tech.id, step.id, { voice: step.voice ? "" : undefined }));
+      });
+      wrap.querySelector("#ed-voice-export")?.addEventListener("click", () => { exportVoiceText(step.voiceOf); });
 
       wrap.querySelector("#ed-save").addEventListener("click", () => {
         if (!applyEdits(false)) return;
@@ -568,7 +728,8 @@
   function estimateSeconds(steps, withCommit = true) {
     let s = withCommit ? 0 : -25;
     for (const st of steps) {
-      if (st.type === "timer") s += st.seconds || 0;
+      // У ведомого шага время задано прямо: таймер, дорожка и тишина после неё.
+      if (st.seconds) s += st.seconds + (st.hold || 0);
       else if (st.type === "breath") s += (st.cycles || 1) * (st.pattern || []).reduce((a, p) => a + (p.seconds || 0), 0);
       else if (st.type === "prompt") s += 55;
       else if (st.type === "research") s += 28;
@@ -582,7 +743,7 @@
   // Прогресс программы считаем по экранам, а не по техникам: в morning-5 техника одна.
   // Шаг дня спрашивает либо сама техника (поле с action), либо служебный экран.
   const asksActionIn = (steps) => steps.some((st) => (st.fields || []).some((f) => f.action));
-  const programHasCommit = (prog) => !asksActionIn(programSteps(prog));
+  const programHasCommit = (prog) => prog.flow !== "auto" && !asksActionIn(programSteps(prog));
   function programProgress(prog, k) {
     let total = 0, done = 0;
     for (const t of progTechs(prog)) {
@@ -718,6 +879,16 @@
   /* ═════════════════════════════════════════════════════════════════════════
      ГЛАВНЫЙ ЭКРАН
      ═════════════════════════════════════════════════════════════════════════ */
+  // Трек с «Выхода» играет и после утра — значит, его должно быть чем выключить.
+  function trackStrip() {
+    if (!Track.playing() && !Track.kept()) return "";
+    return `<div class="track-strip" id="trk-strip">
+      <span class="ts-dot"></span><span class="ts-txt">${Track.playing() ? "Трек выхода играет" : "Трек на паузе"}</span>
+      <button class="chip ghost" data-trk-strip-toggle>${Track.playing() ? "Пауза" : "Играть"}</button>
+      <button class="chip ghost" data-trk-strip-stop>Выключить</button>
+    </div>`;
+  }
+
   function renderHome() {
     const tdy = todayKey();
     let html = `
@@ -727,6 +898,7 @@
         <div class="day-line">${esc(dayLine())}</div>
       </header>`;
 
+    html += trackStrip();
     html += goalWidget();
     html += checkinCard();
 
@@ -777,6 +949,8 @@
     html += `<div class="app-foot">${esc(C.ui("footMotto"))}</div>`;
     app.innerHTML = html;
 
+    app.querySelector("[data-trk-strip-toggle]")?.addEventListener("click", () => { Track.toggle().then(() => renderHome(), () => renderHome()); });
+    app.querySelector("[data-trk-strip-stop]")?.addEventListener("click", () => { Track.stop(); renderHome(); toast("Трек выключен"); });
     app.querySelectorAll("[data-program]").forEach((el) => el.addEventListener("click", () => {
       const p = C.program(el.dataset.program); if (p) Player.openProgram(p);
     }));
@@ -1042,7 +1216,7 @@
      ═════════════════════════════════════════════════════════════════════════ */
   const Player = (function () {
     const root = document.getElementById("player");
-    let slides = [], pos = 0, ctx = null, cleanup = null, runAnswers = {};
+    let slides = [], pos = 0, ctx = null, cleanup = null, runAnswers = {}, goNext = advance;
 
     function openTechnique(t, opts) {
       if (!t) return;
@@ -1061,7 +1235,7 @@
     function openProgram(prog) {
       const techs = progTechs(prog);
       if (!techs.length) { toast("В программе нет техник — добавь"); setTimeout(() => openProgramsEditor(render_current_view), 500); return; }
-      ctx = { kind: "program", title: prog.title, accent: prog.accent, prog };
+      ctx = { kind: "program", title: prog.title, accent: prog.accent, prog, auto: prog.flow === "auto" };
       slides = [];
       // Карточка-перебивка между техниками нужна в длинной программе, чтобы не
       // потеряться. В ежедневном утре из двух техник она только добавляет тап:
@@ -1078,7 +1252,10 @@
       if (!slides.some((x) => x.step)) {
         toast("В программе нет экранов — добавь"); setTimeout(() => openProgramsEditor(render_current_view), 500); return;
       }
-      const asksAction = takesAction(slides.filter((x) => x.step).map((x) => x.step));
+      // В аудио-утре печатать нечего: шаг дня приходит с вечернего чек-ина, а
+      // утро закрывается самим прохождением. Поэтому экран обязательства — только
+      // для программ, где его некому заменить.
+      const asksAction = ctx.auto || takesAction(slides.filter((x) => x.step).map((x) => x.step));
       if (!asksAction) slides.push({ commit: true, tech: techs[techs.length - 1] || null, program: prog });
       slides.push({ final: true, program: prog });
       start(readResume(prog.id));
@@ -1110,10 +1287,22 @@
       pos = (from && from.pos) || 0;
       runAnswers = (from && from.answers) || {};
       if (pos >= slides.length - 1) { pos = 0; runAnswers = {}; }
-      root.hidden = false; document.body.style.overflow = "hidden"; render();
+      root.hidden = false; document.body.style.overflow = "hidden";
+      if (ctx.auto) holdWake();
+      // Вернулся в недопройденное утро уже после «Выхода» — музыка там успела
+      // включиться, и без неё оставшиеся экраны идут в тишине.
+      if (from && C.pref("trackMode") === "builtin"
+          && slides.slice(0, pos).some((x) => x.step && x.step.action === "track-play")) {
+        Track.keepAlive(true); Track.start();
+      }
+      render();
     }
-    function close() { stopStep(); Track.stop(); root.hidden = true; document.body.style.overflow = ""; root.innerHTML = ""; render_current_view(); }
-    function stopStep() { if (cleanup) { try { cleanup(); } catch {} cleanup = null; } }
+    function close() {
+      stopStep(); dropWake();
+      if (!Track.kept()) Track.stop();      // с «Выхода» трек идёт с ним в работу
+      root.hidden = true; document.body.style.overflow = ""; root.innerHTML = ""; render_current_view();
+    }
+    function stopStep() { stepCtl = null; if (cleanup) { try { cleanup(); } catch {} cleanup = null; } }
     function advance() { stopStep(); if (pos < slides.length) pos++; haptic(10); render(); }
 
     const ANCHOR = /first|step|action|then|transfer|continue|repeat|next/i;
@@ -1144,10 +1333,10 @@
         ? `<span class="k-emoji">${esc(techForKicker ? techForKicker.emoji : "🌅")}</span> ${esc(ctx.title)}${tpos ? ` · ${tpos}` : ""}`
         : `<span class="k-emoji">${esc(techForKicker ? techForKicker.emoji : "✨")}</span> ${esc(ctx.title)}`;
 
-      let stage = "", footLabel = "Дальше", footGhost = false;
-      if (slide.transition) { stage = stageTransition(slide); footLabel = "Начать технику"; }
+      let stage = "", footLabel = "Дальше", footGhost = false, ledStage = false;
+      if (slide.transition) { stage = stageTransition(slide); footLabel = ctx.auto ? "Дальше" : "Начать технику"; }
       else if (slide.commit) { stage = stageCommit(); footLabel = "Взять шаг на день"; }
-      else { const r = stageForStep(slide.step, slide.tech); stage = r.html; footLabel = r.footLabel || footLabel; footGhost = !!r.footGhost; }
+      else { const r = stageForStep(slide.step, slide.tech); stage = r.html; footLabel = r.footLabel || footLabel; footGhost = !!r.footGhost; ledStage = !!r.led; }
 
       const isLastContent = pos === slides.length - 2;
       if (isLastContent && footLabel === "Дальше") footLabel = ctx.kind === "program" ? "Завершить утро" : "Готово";
@@ -1169,29 +1358,96 @@
 
       saveResume();
       root.querySelector(".p-close").addEventListener("click", close);
-      root.querySelector(".p-next").addEventListener("click", () => {
+      // Один путь вперёд для кнопки и для свайпа: иначе свайп по экрану с полями
+      // уносил бы дальше, не сохранив ответ.
+      goNext = () => {
         const st = slide.step;
         if (st && st.type === "prompt") { if (!collectAnswers(slide)) return; }
         else if (st && st.type === "ifthen" && st.mode === "pick") { if (!savePick(slide)) return; }
         else if (st && st.type === "raisebar") { if (!applyRaiseBar()) return; }
         else if (slide.commit) { saveCommit(); }
         advance();
-      });
+      };
+      root.querySelector(".p-next").addEventListener("click", () => goNext());
       root.querySelector(".p-skip")?.addEventListener("click", advance);
+      // Перебивка «техника N из 6» в автопотоке держится пару секунд и уходит
+      // сама: утро он проходит с закрытыми глазами, нажимать нечего.
+      if (slide.transition && ctx.auto) {
+        const to = setTimeout(advance, 2600);
+        cleanup = () => clearTimeout(to);
+      }
       root.querySelector("[data-stepedit]")?.addEventListener("click", () => openStepEditor(slide.step, slide.tech, () => render()));
 
       if (!slide.transition && !slide.commit && slide.step) {
         const st = slide.step;
+        if (st.action === "track-play" && C.pref("trackMode") === "builtin") { Track.keepAlive(true); Track.start(); }
         if (st.type === "timer") runTimer(st);
         else if (st.type === "breath") runBreath(st);
+        else if (ledStage) runLed(st, { advanceAtEnd: !!ctx.auto });
         else if (st.type === "prompt") setTimeout(() => root.querySelector(".fields textarea,.fields input")?.focus(), 350);
         else if (st.type === "ifthen" && st.mode === "pick") wirePick(slide);
         if (st.type === "affirm" || st.from === "affirmations")
           root.querySelector("[data-afedit]")?.addEventListener("click", () => openAffirmEditor(() => render()));
         root.querySelector("[data-trackedit]")?.addEventListener("click", () => openTrackEditor(() => render()));
-        if (st.action === "track" && C.pref("trackMode") === "builtin") wireTrack();
+        if ((st.action === "track" || st.action === "track-play") && C.pref("trackMode") === "builtin") wireTrack();
+        wireStageTaps();
       }
     }
+
+    /* Утро он проходит с закрытыми глазами, поэтому управление — не кнопки, а
+       жесты по всему экрану: тап — пауза, долгий тап — повторить шаг, свайп —
+       соседний экран. Кнопки внизу остаются для тех, кто открыл глаза. */
+    function wireStageTaps() {
+      if (!ctx.auto) return;
+      const stage = root.querySelector(".p-stage"); if (!stage) return;
+      let x0 = 0, y0 = 0, longTimer = null, longFired = false, downId = null;
+      const isControl = (el) => !!(el && el.closest && el.closest("button, a, textarea, input, select, .track-player"));
+      stage.addEventListener("pointerdown", (e) => {
+        if (isControl(e.target)) return;
+        x0 = e.clientX; y0 = e.clientY; longFired = false; downId = e.pointerId;
+        longTimer = setTimeout(() => { longFired = true; haptic(25); render(); }, 650);   // повторить шаг
+      });
+      stage.addEventListener("pointerup", (e) => {
+        if (longTimer) { clearTimeout(longTimer); longTimer = null; }
+        // Палец должен был лечь на ЭТОТ экран: после «повторить шаг» разметка
+        // уже новая, и чужой pointerup на ней читался бы как свайп из угла.
+        if (downId === null || e.pointerId !== downId) return;
+        downId = null;
+        if (longFired || isControl(e.target)) return;
+        const dx = e.clientX - x0, dy = e.clientY - y0;
+        if (Math.abs(dx) > 70 && Math.abs(dx) > Math.abs(dy)) {
+          if (dx < 0) goNext();
+          else if (pos > 0) {
+            // Назад — мимо перебивки «техника N из 6»: она в автопотоке сама
+            // уходит вперёд через 2,6 с, и шаг назад упирался бы в неё.
+            let to = pos - 1;
+            while (to > 0 && slides[to] && slides[to].transition) to--;
+            stopStep(); pos = to; haptic(10); render();
+          }
+          return;
+        }
+        if (Math.abs(dx) < 16 && Math.abs(dy) < 16 && stepCtl) {
+          const p = stepCtl.toggle(); haptic(12); toast(p ? "Пауза" : "Дальше идём");
+        }
+      });
+      stage.addEventListener("pointercancel", () => { if (longTimer) { clearTimeout(longTimer); longTimer = null; } downId = null; });
+      // Палец лежит, а шаг тем временем ушёл сам — отложенный «повтор» не должен
+      // перезапускать уже другой экран.
+      const prev = cleanup;
+      cleanup = () => { if (longTimer) { clearTimeout(longTimer); longTimer = null; } if (prev) try { prev(); } catch {} };
+    }
+
+    /* Экран гаснет — голос должен продолжать. Блокировку снимаем на выходе. */
+    let wake = null;
+    async function holdWake() {
+      // Система снимает блокировку, когда приложение уходит в фон: объект остаётся,
+      // но с released === true. Без этой проверки повторный запрос — пустышка.
+      try { if ((!wake || wake.released) && navigator.wakeLock) wake = await navigator.wakeLock.request("screen"); } catch {}
+    }
+    function dropWake() { try { wake && wake.release(); } catch {} wake = null; }
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible" && !root.hidden && ctx && ctx.auto) holdWake();
+    });
 
     function curTechPos() {
       if (ctx.kind !== "program") return "";
@@ -1271,11 +1527,29 @@
           // from:"affirmations" — экран показывает весь список «Моих аффирмаций»,
           // чтобы правка в одном месте меняла и его, и технику в библиотеке.
           if (step.from === "affirmations") return affirmListStage(step);
+          // Ведомый экран: голос говорит, смотреть не на что — кольцо и строка.
+          if (ctx.auto && isLedStep(step) && step.action !== "track-play") return {
+            html: `
+              ${step.title ? `<h1 class="p-h1">${esc(step.title)}</h1>` : ""}
+              ${ringHTML("", step.seconds, step.note || "")}
+              ${step.body ? `<p class="p-body-txt">${esc(step.body)}</p>` : ""}`,
+            led: true, footGhost: true };
           // Ссылку он задаёт сам, но она же приезжает из резервной копии: пускаем
           // только http(s), чтобы javascript: в href ничего не исполнил.
-          const raw = step.action === "track" ? String(C.pref("trackUrl") || "").trim() : "";
+          const isTrack = step.action === "track" || step.action === "track-play";
+          const raw = isTrack ? String(C.pref("trackUrl") || "").trim() : "";
           const link = /^https?:\/\//i.test(raw) ? raw : "";
-          const mode = step.action === "track" ? C.pref("trackMode") : "off";
+          const mode = isTrack ? C.pref("trackMode") : "off";
+          // «Выход под трек»: музыка включается сама и дальше играет под голос.
+          if (step.action === "track-play") return {
+            html: `
+              ${step.title ? `<h1 class="p-h1">${esc(step.title)}</h1>` : ""}
+              ${step.note ? `<p class="prompt-note">${esc(step.note)}</p>` : ""}
+              ${mode === "builtin" ? trackPlayerHTML() : ""}
+              ${mode === "link" && link ? `<a class="track-btn" href="${esc(link)}" target="_blank" rel="noopener noreferrer">▶ Включить трек</a>` : ""}
+              ${mode !== "builtin" ? `<button class="af-edit" data-trackedit>${mode === "link" && !link ? "🎧 Задать ссылку на трек" : "🎧 Трек выхода"}</button>` : ""}
+              ${ctx.auto ? ringHTML("", step.seconds, "") : ""}`,
+            led: !!ctx.auto, footGhost: !!ctx.auto };
           return { html: `
             ${step.title ? `<h1 class="p-h1">${esc(step.title)}</h1>` : ""}
             ${step.note ? `<p class="prompt-note">${esc(step.note)}</p>` : ""}
@@ -1298,9 +1572,11 @@
               </div>`, footLabel: "Сохранить и дальше" };
           }
           return { html: `
-            <h1 class="p-h1">${esc(C.ui("ifthenTitle"))}</h1>
+            <h1 class="p-h1">${esc(step.title || C.ui("ifthenTitle"))}</h1>
             <div class="try-card"><div class="ty-body">⚡ ${esc(mainIfThenText())}</div></div>
-            <p class="prompt-note" style="margin-top:14px">${esc(C.ui("ifthenNote"))}</p>` };
+            <p class="prompt-note" style="margin-top:14px">${esc(step.note || C.ui("ifthenNote"))}</p>
+            ${ctx.auto && isLedStep(step) ? ringHTML("", step.seconds, "") : ""}`,
+            led: !!(ctx.auto && isLedStep(step)), footGhost: !!(ctx.auto && isLedStep(step)) };
         }
         case "scheme": {
           const cards = step.cards.map((c, i) => `<div class="sc"><span class="sc-num">${i + 1}</span><div class="sc-label">${esc(c.label)}</div><div class="sc-text">${esc(c.text)}</div></div>`).join("");
@@ -1336,7 +1612,15 @@
     function affirmListStage(step) {
       const items = C.affirmations().map((t, i) =>
         `<div class="af-line"><span class="af-num">${i + 1}</span><div class="af-text">${esc(t)}</div></div>`).join("");
-      return { html: `<h1 class="p-h1">${esc(step.title || "Мои аффирмации")}</h1>${step.note ? `<p class="prompt-note">${esc(step.note)}</p>` : ""}<div class="af-list">${items || `<div class="empty-note">Список пуст — добавь свои.</div>`}</div><button class="af-edit" data-afedit>✏️ Редактировать</button>` };
+      // В аудио-утре этот экран тоже ведомый: голос называет формулы, список на
+      // экране — для тех, кто открыл глаза, и кольцо показывает, сколько осталось.
+      const led = !!(ctx.auto && isLedStep(step));
+      return {
+        html: `<h1 class="p-h1">${esc(step.title || "Мои аффирмации")}</h1>${step.note ? `<p class="prompt-note">${esc(step.note)}</p>` : ""}
+          ${led ? ringHTML("", step.seconds, "") : ""}
+          ${C.voiceStale("affirmations") && voiceFileFor(step) ? `<p class="prompt-note">Голос называет другие формулы: список правился после записи.</p>` : ""}
+          <div class="af-list">${items || `<div class="empty-note">Список пуст — добавь свои.</div>`}</div><button class="af-edit" data-afedit>✏️ Редактировать</button>`,
+        led, footGhost: led };
     }
 
     /* prefill: "tomorrow" — из вечернего «Завтра первым делом я…»;
@@ -1421,24 +1705,80 @@
       return true;
     }
 
+    /* ── Ведомый шаг ──────────────────────────────────────────────────────
+       Голос ведёт, экран показывает только кольцо и одну строку. Таймер,
+       дорожка и `hold` (тишина после неё) считаются вместе: шаг кончается,
+       когда кончились оба, и только потом идёт переход. ─────────────────── */
+    let stepCtl = null;                 // пауза текущего шага — её дергает тап по экрану
+    function ringHTML(label, seconds, hint) {
+      return `<div class="timer-wrap"><div class="ring"><svg viewBox="0 0 240 240"><circle class="ring-bg" cx="120" cy="120" r="${RR}" stroke-width="14"/><circle class="ring-fg" cx="120" cy="120" r="${RR}" stroke-width="14" stroke-dasharray="${CIRC}" stroke-dashoffset="0"/></svg><div class="ring-mid"><div class="ring-time">${fmtClock(seconds)}</div><div class="ring-label">${esc(label || "")}</div></div></div>${hint ? `<div class="timer-hint">${esc(hint)}</div>` : ""}</div>`;
+    }
+    function runLed(step, opts) {
+      const o = opts || {};
+      const total = Math.max(1, Number(step.seconds) || 1);
+      const holdTotal = Math.max(0, Number(step.hold) || 0);
+      const file = voiceFileFor(step);
+      let left = total, holdLeft = holdTotal, phase = "run", paused = false, waiting = false, finished = false;
+      const fg = root.querySelector(".ring-fg"), timeEl = root.querySelector(".ring-time"), labelEl = root.querySelector(".ring-label");
+      const baseLabel = labelEl ? labelEl.textContent : "";
+      const pauseBtn = root.querySelector('[data-act="pause"]');
+      const paint = () => {
+        const shown = phase === "hold" ? holdLeft : Math.max(0, left);
+        if (fg) fg.style.strokeDashoffset = String(CIRC * (1 - Math.max(0, left) / total));
+        if (timeEl) timeEl.textContent = fmtClock(shown);
+        if (labelEl) labelEl.textContent = paused ? "пауза" : phase === "hold" ? "тишина" : (waiting ? "слушай" : baseLabel);
+      };
+      let goTo = null;
+      function finish() {
+        if (finished) return; finished = true;
+        clearInterval(iv); beep(560); haptic([20, 60, 20]);
+        if (o.advanceAtEnd) goTo = setTimeout(advance, 450);
+        else { paint(); }
+      }
+      function toHold() {
+        if (holdTotal > 0) { phase = "hold"; paint(); } else finish();
+      }
+      function maybeDone() { if (phase === "run" && left <= 0 && !waiting) toHold(); }
+      let voiceGoing = false;
+      if (file) {
+        waiting = true;
+        Voice.play(file, () => { waiting = false; voiceGoing = false; paint(); maybeDone(); }, { loud: !!step.trackPeak })
+          .then((ok) => { voiceGoing = !!ok; if (!ok) { waiting = false; paint(); maybeDone(); } });
+      }
+      paint();
+      const iv = setInterval(() => {
+        if (paused) return;
+        if (phase === "hold") { holdLeft--; if (holdLeft <= 0) finish(); else paint(); return; }
+        if (left > 0) { left--; paint(); }
+        if (left <= 0 && !waiting) toHold();
+      }, 1000);
+      stepCtl = {
+        paused: () => paused,
+        toggle() {
+          paused = !paused;
+          if (paused) { Voice.pause(); Track.pause(); } else { Voice.resume(); Track.resume(); }
+          if (pauseBtn) pauseBtn.textContent = paused ? "Продолжить" : "Пауза";
+          paint(); return paused;
+        },
+      };
+      pauseBtn?.addEventListener("click", () => stepCtl.toggle());
+      cleanup = () => {
+        clearInterval(iv); if (goTo) clearTimeout(goTo);
+        Voice.stop();
+        // Шаг покинут на паузе — трек на ней бы и остался: остальное утро
+        // прошло бы в тишине, хотя на экране ничего об этом не говорит.
+        if (paused) Track.resume();
+        stepCtl = null;
+      };
+    }
+
     const RR = 104, CIRC = 2 * Math.PI * RR;
     const fmtClock = (s) => { const m = Math.floor(s / 60); return m ? `${m}:${pad(s % 60)}` : String(s); };
     function timerHTML(step) {
       return `<div class="timer-wrap"><div class="ring"><svg viewBox="0 0 240 240"><circle class="ring-bg" cx="120" cy="120" r="${RR}" stroke-width="14"/><circle class="ring-fg" cx="120" cy="120" r="${RR}" stroke-width="14" stroke-dasharray="${CIRC}" stroke-dashoffset="0"/></svg><div class="ring-mid"><div class="ring-time">${fmtClock(step.seconds)}</div><div class="ring-label">${esc(step.label || "")}</div></div></div>${step.hint ? `<div class="timer-hint">${esc(step.hint)}</div>` : ""}<div class="timer-ctrls"><button data-act="pause">Пауза</button></div></div>`;
     }
-    function runTimer(step) {
-      const total = step.seconds; let left = total, paused = false;
-      const fg = root.querySelector(".ring-fg"), timeEl = root.querySelector(".ring-time"), pauseBtn = root.querySelector('[data-act="pause"]');
-      const tick = () => { fg.style.strokeDashoffset = String(CIRC * (1 - left / total)); timeEl.textContent = fmtClock(left); };
-      tick();
-      const iv = setInterval(() => {
-        if (paused) return; left--;
-        if (left <= 0) { clearInterval(iv); tick(); beep(); haptic([20, 60, 20]); setTimeout(advance, 450); return; }
-        tick();
-      }, 1000);
-      pauseBtn?.addEventListener("click", () => { paused = !paused; pauseBtn.textContent = paused ? "Продолжить" : "Пауза"; });
-      cleanup = () => clearInterval(iv);
-    }
+    // Таймер — частный случай ведомого шага: он всегда уходит дальше сам.
+    function runTimer(step) { runLed(step, { advanceAtEnd: true }); }
 
     function breathHTML(step) {
       return `${step.title ? `<h1 class="p-h1">${esc(step.title)}</h1>` : ""}<div class="breath-wrap"><div class="breath-orb" id="orb" style="transform:scale(.55)"><span id="orbnum"></span></div><div class="breath-phase" id="bphase">Приготовься…</div><div class="breath-sub" id="bsub">Цикл 1 из ${step.cycles || 1}</div></div>`;
@@ -1452,13 +1792,27 @@
         if (cyc >= cycles) { finish(); return; }
         const p = pattern[idx]; left = p.seconds; phaseEl.textContent = p.label; subEl.textContent = `Цикл ${cyc + 1} из ${cycles}`;
         const lbl = (p.label || "").toLowerCase(); const target = lbl.includes("вдох") ? 1 : lbl.includes("выдох") ? 0.55 : null;
+        // Дыхание идёт без голоса — такт задаёт вибрация: короткий импульс на
+        // вдохе и на задержке, длиннее на выдохе. Нет вибро — остаётся кольцо.
+        if (step.haptic === "breath") haptic(lbl.includes("выдох") ? 55 : 18);
         if (target != null) { orb.style.transition = `transform ${p.seconds}s linear`; orb.style.transform = `scale(${target})`; }
         num.textContent = left;
       }
-      function finish() { clearInterval(iv); beep(560); haptic(30); setTimeout(advance, 400); }
+      let goTo = null;
+      function finish() { clearInterval(iv); beep(560); haptic(30); goTo = setTimeout(advance, 400); }
+      let paused = false;
       nextPhase();
-      iv = setInterval(() => { left--; if (left <= 0) { nextPhase(); return; } num.textContent = left; }, 1000);
-      cleanup = () => clearInterval(iv);
+      iv = setInterval(() => { if (paused) return; left--; if (left <= 0) { nextPhase(); return; } num.textContent = left; }, 1000);
+      stepCtl = {
+        paused: () => paused,
+        toggle() {
+          paused = !paused;
+          if (paused) { Track.pause(); orb.style.transition = "none"; } else Track.resume();
+          phaseEl.textContent = paused ? "Пауза" : (pattern[idx] || {}).label || "";
+          return paused;
+        },
+      };
+      cleanup = () => { clearInterval(iv); if (goTo) clearTimeout(goTo); if (paused) Track.resume(); stepCtl = null; };
     }
 
     // «Гонг» — конец утренней программы. Не «готово», а звонок к началу боя.
@@ -1475,7 +1829,8 @@
     }
 
     function renderFinal(slide) {
-      Track.stop();                      // «Гонг» — трек своё отыграл
+      if (!Track.kept()) Track.stop();   // трек с «Выхода» играет и после «Гонга»
+      Track.gain(1); dropWake();
       if (ctx.kind === "program" && slide.program) { progTechs(slide.program).forEach((t) => markDone(t.id)); markProgramDone(); }
       else if (slide.tech) { markDone(slide.tech.id); }
       const streak = computeStreak();
@@ -1630,10 +1985,12 @@
           <button class="chip" id="edit-goal">Изменить</button></div>
         <div class="set-row"><div class="sr-main"><div class="sr-title">Мои «если-то»</div><div class="sr-desc">${C.ifthens().length} ${plural(C.ifthens().length, "пара", "пары", "пар")} · главная: ${esc(mainIfThenText() || "—")}</div></div>
           <button class="chip" id="edit-ifthen">Изменить</button></div>
-        <div class="set-row"><div class="sr-main"><div class="sr-title">Мои аффирмации</div><div class="sr-desc">${C.affirmations().length} ${plural(C.affirmations().length, "строка", "строки", "строк")}${C.affirmCustom() ? " · свои" : " · образец"}</div></div>
+        <div class="set-row"><div class="sr-main"><div class="sr-title">Мои аффирмации</div><div class="sr-desc">${C.affirmations().length} ${plural(C.affirmations().length, "строка", "строки", "строк")}${C.affirmCustom() ? " · свои" : " · образец"}${C.voiceStale("affirmations") ? " · озвучка не совпадает" : ""}</div></div>
           <button class="chip" id="edit-affirm">Изменить</button></div>
         <div class="set-row"><div class="sr-main"><div class="sr-title">Строки дня</div><div class="sr-desc">${esc(C.dayLineFor(new Date().getDay()) || "—")}</div></div>
           <button class="chip" id="edit-daylines">Изменить</button></div>
+        <div class="set-row"><div class="sr-main"><div class="sr-title">Образ цели</div><div class="sr-desc">${esc((C.vision() || "—").slice(0, 46))}${(C.vision() || "").length > 46 ? "…" : ""}${C.voiceStale("vision") ? " · озвучка не совпадает" : ""}</div></div>
+          <button class="chip" id="edit-vision">Изменить</button></div>
         <div class="set-row"><div class="sr-main"><div class="sr-title">Трек выхода</div><div class="sr-desc">${{ builtin: "встроенный трек · играет в приложении", link: C.pref("trackUrl") ? "своя ссылка · откроется в стороннем приложении" : "ссылка не задана", off: "выключен" }[C.pref("trackMode")] || "выключен"}</div></div>
           <button class="chip" id="edit-track">Изменить</button></div>
       </div>
@@ -1647,6 +2004,8 @@
           <button class="chip" id="edit-structure">Изменить</button></div>
         <div class="set-row"><div class="sr-main"><div class="sr-title">Состав программ</div><div class="sr-desc">Какие техники и в каком порядке</div></div>
           <button class="chip" id="edit-progs">Изменить</button></div>
+        <div class="set-row"><div class="sr-main"><div class="sr-title">Голос ведёт утро</div><div class="sr-desc">Дорожки тренера в наушниках; выключи — утро пойдёт по тексту и таймерам</div></div>
+          <label class="switch"><input type="checkbox" id="set-voice" ${C.pref("voiceLead") ? "checked" : ""}><span class="sl"></span></label></div>
         <div class="set-row"><div class="sr-main"><div class="sr-title">Режим правки</div><div class="sr-desc">✎ и «скрыть» прямо на карточках главной</div></div>
           <label class="switch"><input type="checkbox" id="set-editmode" ${C.pref("editMode") ? "checked" : ""}><span class="sl"></span></label></div>
         <div class="set-row"><div class="sr-main"><div class="sr-title">Тексты интерфейса</div><div class="sr-desc">Девиз, пуш, экран «готово»</div></div>
@@ -1699,7 +2058,12 @@
     document.getElementById("edit-ifthen").addEventListener("click", () => openIfThenEditor(renderSettings));
     document.getElementById("edit-affirm").addEventListener("click", () => openAffirmEditor(renderSettings));
     document.getElementById("edit-daylines").addEventListener("click", () => openDayLinesEditor(renderSettings));
+    document.getElementById("edit-vision").addEventListener("click", () => openVisionEditor(renderSettings));
     document.getElementById("edit-track").addEventListener("click", () => openTrackEditor(renderSettings));
+    document.getElementById("set-voice").addEventListener("change", (e) => {
+      C.setPref("voiceLead", e.target.checked);
+      toast(e.target.checked ? "Голос ведёт утро" : "Голос выключен — текст и таймеры");
+    });
     document.getElementById("set-defprog").addEventListener("change", (e) => { C.setPref("defaultProgram", e.target.value); toast("Сохранено"); });
     document.getElementById("set-wday").addEventListener("change", (e) => { C.setPref("weeklyDay", Number(e.target.value)); toast("Сохранено"); });
     document.getElementById("set-editmode").addEventListener("change", (e) => { C.setPref("editMode", e.target.checked); toast(e.target.checked ? "Режим правки включён" : "Режим правки выключён"); });

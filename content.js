@@ -18,9 +18,12 @@
     affirm:     window.MY_AFFIRMATIONS || [],
     ifthen:     window.MY_IFTHEN || [],
     daylines:   window.MY_DAYLINES || [],
+    vision:     typeof window.MY_VISION === "string" ? window.MY_VISION : "",
   };
+  // Текст, с которого записана озвучка: по нему видно, что список разошёлся с голосом.
+  const VOICE_BASE = window.VOICE_BASE || { affirmations: [], vision: "" };
 
-  const K = { overlay: "mr.overlay", affirm: "mr.affirmations", ifthen: "mr.ifthen", daylines: "mr.daylines",
+  const K = { overlay: "mr.overlay", affirm: "mr.affirmations", ifthen: "mr.ifthen", daylines: "mr.daylines", vision: "mr.vision",
               history: "mr.history", journal: "mr.journal", goal: "mr.goal", settings: "mr.settings" };
 
   const read = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v; } catch { return d; } };
@@ -61,7 +64,8 @@
     raisebarNote:  "Новая планка — пояснение",
   };
 
-  const PREF_DEFAULTS = { defaultProgram: "morning-charge", weeklyDay: 0, editMode: false, trackUrl: "", trackMode: "builtin" };
+  const PREF_DEFAULTS = { defaultProgram: "morning-audio", weeklyDay: 0, editMode: false, trackUrl: "", trackMode: "builtin",
+                          voiceLead: true };
 
   /* ── Слой правок ───────────────────────────────────────────────────────────
      Слой держит три разные вещи:
@@ -120,7 +124,8 @@
   function snapshot() {
     if (batching) return;
     undoSnap = { ov: clone(ov), affirm: read(K.affirm, null),
-                 ifthen: read(K.ifthen, null), daylines: read(K.daylines, null) };
+                 ifthen: read(K.ifthen, null), daylines: read(K.daylines, null),
+                 vision: read(K.vision, null) };
   }
   // Сохранение экрана или текстов интерфейса — это десяток patch*; «Отменить»
   // должно возвращать к состоянию ДО всего сохранения, а не до последней правки.
@@ -136,13 +141,15 @@
     if (undoSnap.affirm == null) localStorage.removeItem(K.affirm); else write(K.affirm, undoSnap.affirm);
     if (undoSnap.ifthen == null) localStorage.removeItem(K.ifthen); else write(K.ifthen, undoSnap.ifthen);
     if (undoSnap.daylines == null) localStorage.removeItem(K.daylines); else write(K.daylines, undoSnap.daylines);
+    if (undoSnap.vision == null) localStorage.removeItem(K.vision); else write(K.vision, undoSnap.vision);
     undoSnap = null; persist(); return true;
   }
 
   /* ── Разрешение: исходник + слой → то, что видит приложение ──────────────── */
   const TECH_KEYS = ["title", "subtitle", "emoji", "accent", "when", "tagline", "section", "hidden"];
   const STEP_KEYS = ["title", "subtitle", "note", "body", "label", "hint", "meta", "source",
-                     "seconds", "cycles", "cards", "pattern", "hidden", "inProgram"];
+                     "seconds", "cycles", "cards", "pattern", "hidden", "inProgram",
+                     "voice", "hold", "haptic"];
   const FIELD_KEYS = ["caption", "placeholder", "value", "prefill", "hidden"];
   const PROG_KEYS = ["title", "subtitle", "about", "techniqueIds", "hidden"];
   const SECT_KEYS = ["title", "emoji", "hint", "hidden"];
@@ -248,6 +255,37 @@
   const dayLinesCustom = () => { const a = read(K.daylines, null); return Array.isArray(a) && a.length > 0; };
   // Понедельник первый: getDay() даёт 0 для воскресенья.
   const dayLineFor = (dow) => dayLines()[(dow + 6) % 7] || "";
+
+  /* ── Образ цели: его картина лучшей жизни, по ней записана дорожка reward ── */
+  function vision() { const v = read(K.vision, null); return typeof v === "string" ? v : SRC.vision; }
+  function setVision(t) { snapshot(); write(K.vision, String(t == null ? "" : t)); }
+  function resetVision() { snapshot(); try { localStorage.removeItem(K.vision); } catch {} }
+  const visionCustom = () => typeof read(K.vision, null) === "string";
+
+  /* Озвучка записана с конкретного текста. Если личный список с тех пор
+     разошёлся — голос говорит одно, экран показывает другое: честнее сказать
+     об этом прямо, чем делать вид, что всё совпадает. */
+  const norm = (x) => String(x == null ? "" : x).replace(/\s+/g, " ").trim();
+  function voiceStale(kind) {
+    if (kind === "affirmations") {
+      const base = (VOICE_BASE.affirmations || []).map(norm).filter(Boolean);
+      const now = affirmations().map(norm).filter(Boolean);
+      return base.length !== now.length || base.some((x, i) => x !== now[i]);
+    }
+    if (kind === "vision") return norm(VOICE_BASE.vision) !== norm(vision());
+    return false;
+  }
+  function voiceBaseText(kind) {
+    if (kind === "affirmations") return (VOICE_BASE.affirmations || []).slice();
+    if (kind === "vision") return VOICE_BASE.vision || "";
+    return null;
+  }
+  // «Взять текст озвучки»: список становится ровно тем, что говорит голос.
+  function useVoiceText(kind) {
+    if (kind === "affirmations") { snapshot(); write(K.affirm, voiceBaseText("affirmations")); return true; }
+    if (kind === "vision") { setVision(voiceBaseText("vision")); return true; }
+    return false;
+  }
 
   // Разбирает сохранённую строку «ЕСЛИ … → ТО …» в пару.
   function parsePair(str) {
@@ -807,6 +845,8 @@
     setAffirmations: (a) => { snapshot(); write(K.affirm, a); },
     resetAffirmations: () => { snapshot(); localStorage.removeItem(K.affirm); },
     ifthens, setIfthens, mainIfthen, pairText, useIfthen, parsePair,
+    vision, setVision, resetVision, visionCustom,
+    voiceStale, voiceBaseText, useVoiceText,
     patchStep, patchField, patchTech, patchSection, patchProgram,
     resetStep, resetSection, resetTech, resetProgram, resetAll,
     hiddenList, unhide,
