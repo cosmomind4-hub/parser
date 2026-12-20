@@ -414,7 +414,7 @@ button, .card, .tab { transition: transform .12s var(--ease), background .2s var
 /* тост */
 .toast {
   position: fixed; left: 50%; bottom: calc(var(--tab-h) + env(safe-area-inset-bottom) + 16px);
-  transform: translateX(-50%) translateY(10px); z-index: 80; opacity: 0;
+  transform: translateX(-50%) translateY(10px); z-index: 100; opacity: 0;
   background: var(--text); color: var(--bg); padding: 11px 18px; border-radius: 999px;
   font-size: 14px; font-weight: 600; box-shadow: var(--shadow); transition: opacity .25s, transform .25s var(--ease);
   max-width: 90vw; text-align: center;
@@ -613,3 +613,29 @@ button, .card, .tab { transition: transform .12s var(--ease), background .2s var
   100% { transform: scale(1) rotate(0); }
 }
 @media (prefers-reduced-motion: reduce) { .done-screen.gong .done-emoji { animation: none; } }
+
+/* ═══════════════ v3.3 — своё содержание: состав, порядок, правка ответов ═══ */
+
+/* Строка состава: название с типом под ним, кнопки порядка справа */
+.ord-row.is-cur { border-color: var(--accent); }
+.ord-row.is-hidden { opacity: .55; }
+.ord-title .ord-sub { display: block; font-size: 11.5px; color: var(--text-2);
+  text-transform: none; letter-spacing: 0; margin-top: 2px; }
+.ord-row .chip { flex: 0 0 auto; padding: 5px 9px; font-size: 12.5px; }
+.ord-row .chip[disabled] { opacity: .35; }
+.ord-acts { display: inline-flex; gap: 5px; }
+.ed-card.is-hidden { opacity: .6; }
+.ed-card-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+
+/* ✎ рядом с заголовком панели и записью журнала — правка своего ответа */
+.panel h3 { display: flex; align-items: center; gap: 8px; }
+.panel-edit { margin-left: auto; }
+.jr-head { display: flex; align-items: center; gap: 8px; }
+.jr-edit { flex: 0 0 auto; }
+.jr-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Карточка шага дня: ✎ не должен перехватывать нажатие на саму карточку */
+.checkin-card.pending { display: flex; align-items: stretch; gap: 0; padding: 0; }
+.checkin-card.pending .ci-tap { flex: 1; min-width: 0; text-align: left; background: none;
+  border: 0; color: inherit; font: inherit; padding: 14px 4px 14px 16px; cursor: pointer; }
+.checkin-card.pending .ci-edit { align-self: center; margin-right: 12px; }
