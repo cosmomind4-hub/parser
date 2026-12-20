@@ -30,17 +30,8 @@
   const DEFAULT_IFTHEN = "ЕСЛИ получил результат и захотелось сбавить → ТО сразу ставлю следующую планку и делаю один шаг";
   const DEFAULT_TARGET = 1000000;
 
-  // Строка дня на главной (индекс = день недели, пн→вс). В духе Конора, не цитаты.
-  const DAY_LINES = [
-    "Новая неделя. Пол прежний, планка выше.",
-    "Уверенность — это сделанное. Добавь сегодня один факт.",
-    "Середина недели — место, где средние сбавляют. Ты не средний.",
-    "Тянет выдохнуть? Это сигнал поднять планку.",
-    "Закрой неделю так, чтобы в понедельник стартовать с нового пола.",
-    "Чемпион тренируется и в день без боя. Один шаг.",
-    "Спасибо за взятое. Завтра берём следующее.",
-  ];
-  const dayLine = () => DAY_LINES[(new Date().getDay() + 6) % 7];
+  // Строка дня — один список на главную и на «Гонг», владелец ведёт его сам.
+  const dayLine = () => C.dayLineFor(new Date().getDay());
 
   /* ── Даты ───────────────────────────────────────────────────────────────── */
   const pad = (n) => String(n).padStart(2, "0");
@@ -130,24 +121,27 @@
     if (journal.length > 300) journal.length = 300;
     saveJournal();
   }
-  function lastAnswers(techId) { const e = journal.find((j) => j.techId === techId); return e ? e.values : null; }
+  // Последний непустой ответ на конкретное поле. Одна техника может писать в журнал
+  // с нескольких экранов, поэтому «последняя запись» про это поле может ничего не знать.
+  function lastAnswerFor(techId, fieldId) {
+    for (const j of journal) {
+      if (j.techId !== techId || !j.values) continue;
+      const v = j.values[fieldId];
+      if (v && String(v).trim()) return String(v).trim();
+    }
+    return "";
+  }
 
   /* ── Личные списки ─────────────────────────────────────────────────────────── */
   const getAffirmations = () => C.affirmations();
 
   // Аффирмация дня: следующая по кругу каждый календарный день.
-  function affirmationOfDay() {
-    const l = getAffirmations(); if (!l.length) return "";
-    const d = new Date();
-    const days = Math.floor((new Date(d.getFullYear(), d.getMonth(), d.getDate()) - new Date(1970, 0, 1)) / 86400000);
-    return l[((days % l.length) + l.length) % l.length];
-  }
 
   function openAffirmEditor(onSaved) {
     openModal(`
       <div class="sheet-grip"></div>
       <h2 class="sheet-h">Мои аффирмации</h2>
-      <p class="sheet-sub">По одной на строке. Утром читаешь одну — следующую по кругу, а в технике «Аффирмации» весь список. Пустые строки не сохраняются.</p>
+      <p class="sheet-sub">По одной на строке. Весь список читаешь вслух на экране «В полный голос» и в технике «Аффирмации». Пустые строки не сохраняются.</p>
       <label class="field"><textarea id="af-ta" rows="9" class="ta">${esc(getAffirmations().join("\n"))}</textarea></label>
       <div class="ci-btns">
         <button class="sheet-btn danger-soft" id="af-reset">Вернуть образец</button>
@@ -166,12 +160,61 @@
     });
   }
 
+  const DOW = ["Понедельник", "Вторник", "Среда", "Четверг", "Пятница", "Суббота", "Воскресенье"];
+  function openDayLinesEditor(onSaved) {
+    const l = C.dayLines();
+    openModal(`
+      <div class="sheet-grip"></div>
+      <h2 class="sheet-h">Строки дня</h2>
+      <p class="sheet-sub">По строке на день недели — она показывается на «Гонге» в конце утра.</p>
+      ${DOW.map((d, i) => `<label class="field"><span class="field-cap">${d}</span>
+        <textarea rows="2" class="ta" data-dl="${i}">${esc(l[i] || "")}</textarea></label>`).join("")}
+      <div class="ci-btns">
+        <button class="sheet-btn danger-soft" id="dl-reset">Вернуть образец</button>
+        <button class="sheet-btn" id="dl-save">Сохранить</button>
+      </div>
+    `, (wrap, close) => {
+      wrap.querySelector("#dl-save").addEventListener("click", () => {
+        const arr = DOW.map((_, i) => wrap.querySelector(`[data-dl="${i}"]`).value.trim());
+        if (!arr.some(Boolean)) { toast("Заполни хотя бы одну строку"); return; }
+        C.setDayLines(arr); close(); toastUndo("Строки дня сохранены", onSaved); if (onSaved) onSaved();
+      });
+      wrap.querySelector("#dl-reset").addEventListener("click", () => {
+        C.resetDayLines(); close(); toastUndo("Вернул образец", onSaved); if (onSaved) onSaved();
+      });
+    });
+  }
+
+  function openTrackEditor(onSaved) {
+    openModal(`
+      <div class="sheet-grip"></div>
+      <h2 class="sheet-h">Трек выхода</h2>
+      <p class="sheet-sub">Ссылка на песню в любом сервисе. Кнопка «Включить трек» на экране «Выхода» откроет её; музыка играет в своём приложении до конца утра. Без ссылки кнопки нет.</p>
+      <label class="field"><span class="field-cap">Ссылка</span>
+        <input class="inp" id="tr-url" inputmode="url" placeholder="https://…" value="${esc(String(C.pref("trackUrl") || ""))}"></label>
+      <div class="ci-btns">
+        <button class="sheet-btn danger-soft" id="tr-clear">Убрать</button>
+        <button class="sheet-btn" id="tr-save">Сохранить</button>
+      </div>
+    `, (wrap, close) => {
+      wrap.querySelector("#tr-save").addEventListener("click", () => {
+        const v = wrap.querySelector("#tr-url").value.trim();
+        if (v && !/^https?:\/\//i.test(v)) { toast("Ссылка должна начинаться с http:// или https://"); return; }
+        C.setPref("trackUrl", v); close(); toast(v ? "Трек сохранён" : "Ссылка убрана"); if (onSaved) onSaved();
+      });
+      wrap.querySelector("#tr-clear").addEventListener("click", () => {
+        C.setPref("trackUrl", ""); close(); toast("Ссылка убрана"); if (onSaved) onSaved();
+      });
+    });
+  }
+
   // Главная пара «если-то» дублируется в goal.ifThen — на ней держится старый код и экспорт.
   function mainIfThenText() { return C.pairText(C.mainIfthen()); }
   function syncMainIfThen() { const t = mainIfThenText(); if (t && goal) { goal.ifThen = t; saveGoal(); } }
 
   function openIfThenEditor(onSaved) {
-    const rows = () => C.ifthens().map((p, i) => `
+    let work = C.ifthens();               // рабочая копия: пустая пара живёт до сохранения
+    const rows = () => work.map((p, i) => `
       <div class="pair-row" data-i="${i}">
         <div class="pair-main">${p.main ? `<span class="pair-badge">главная</span>` : ""}</div>
         <label class="field"><span class="field-cap">ЕСЛИ</span><textarea rows="2" class="ta" data-if="${i}">${esc(p.if)}</textarea></label>
@@ -190,12 +233,12 @@
       <button class="sheet-btn" id="pair-save">Сохранить</button>
     `, (wrap, close) => {
       const collect = () => {
-        const list = C.ifthens();
+        const list = work.map((p) => Object.assign({}, p));
         wrap.querySelectorAll("[data-if]").forEach((el) => { const i = +el.dataset.if; if (list[i]) list[i].if = el.value.trim(); });
         wrap.querySelectorAll("[data-then]").forEach((el) => { const i = +el.dataset.then; if (list[i]) list[i].then = el.value.trim(); });
         return list;
       };
-      const redraw = (list) => { C.setIfthens(list); wrap.querySelector("#pairs").innerHTML = rows(); bind(); };
+      const redraw = (list) => { work = list; wrap.querySelector("#pairs").innerHTML = rows(); bind(); };
       function bind() {
         wrap.querySelectorAll("[data-mkmain]").forEach((b) => b.addEventListener("click", () => {
           const list = collect(); const i = +b.dataset.mkmain;
@@ -231,7 +274,8 @@
     if (!step || !tech) return;
     const src = C.srcStep(tech.id, step.id) || {};
     const own = !src.id;                                   // шаг добавлен пользователем
-    const txt = STEP_TEXT_FIELDS.filter(([k]) => step[k] !== undefined || src[k] !== undefined)
+    const skip = step.from === "affirmations" ? ["body"] : [];
+    const txt = STEP_TEXT_FIELDS.filter(([k]) => !skip.includes(k) && (step[k] !== undefined || src[k] !== undefined))
       .map(([k, cap]) => `<label class="field"><span class="field-cap">${cap}</span>
         <textarea rows="${k === "body" ? 4 : 2}" class="ta" data-sk="${k}">${esc(step[k] == null ? "" : String(step[k]))}</textarea></label>`).join("");
 
@@ -296,8 +340,6 @@
         const wantProg = wrap.querySelector("#ed-inprog").checked;
         patch.inProgram = wantProg === C.inProgram(src.id ? src : step) ? undefined : wantProg;
         patch.hidden = wrap.querySelector("#ed-hide").checked ? true : undefined;
-        C.patchStep(tech.id, step.id, patch);
-
         const byField = {};
         wrap.querySelectorAll("[data-fid]").forEach((el) => {
           const o = byField[el.dataset.fid] || (byField[el.dataset.fid] = {});
@@ -308,10 +350,18 @@
             // если она совпадает с тем, что уже в исходнике.
             o.prefill = el.checked ? (was === "none" ? "last" : was) : "none";
           }
-          else o[el.dataset.fk] = el.value.trim();
+          else {
+            const sf = ((src.fields || []).find((x) => x.id === el.dataset.fid)) || {};
+            const v = el.value.trim();
+            // "" !== отсутствующий ключ: иначе слой забьётся пустышками и шаг
+            // перестанет считаться нетронутым.
+            o[el.dataset.fk] = (v === "" && sf[el.dataset.fk] === undefined) ? undefined : v;
+          }
         });
-        for (const fid in byField) C.patchField(tech.id, step.id, fid, byField[fid]);
-
+        C.batch(() => {
+          C.patchStep(tech.id, step.id, patch);
+          for (const fid in byField) C.patchField(tech.id, step.id, fid, byField[fid]);
+        });
         close(); toastUndo("Сохранено", onSaved); if (onSaved) onSaved();
       });
       wrap.querySelector("#ed-reset")?.addEventListener("click", () => {
@@ -484,7 +534,7 @@
         <div class="hero-sub">${esc(prog.about)}</div>
         <div class="hero-meta"><span><b>${total}</b> ${plural(total, "экран", "экрана", "экранов")}</span><span>${est}</span><span><b>${done}/${total}</b> сегодня</span></div>
         <button class="hero-btn ${allDone ? "done" : ""}" data-program="${prog.id}">
-          ${allDone ? "Пройдено сегодня · повторить" : (done > 0 ? "Продолжить утро" : "Начать утро")}
+          ${allDone ? "Пройдено сегодня · повторить" : (done > 0 || Player.hasResume(prog.id) ? "Продолжить утро" : "Начать утро")}
         </button>
         <div class="hero-steps">${Array.from({ length: total }, (_, i) => `<i class="${i < done ? "on" : ""}"></i>`).join("")}</div>
       </section>`;
@@ -494,7 +544,7 @@
         html += `<div class="prog-links">${others.map((p) => {
           const pp = programProgress(p, tdy);
           return `<button class="prog-link ${p.weekly ? "weekly" : ""}" data-program="${p.id}">
-            <span class="pl-emoji">${p.emoji}</span>
+            <span class="pl-emoji">${esc(p.emoji)}</span>
             <span class="pl-body"><span class="pl-title">${esc(p.title)}</span><span class="pl-sub">${esc(p.subtitle || "")}${p.weekly ? " · сегодня" : ""}</span></span>
             <span class="pl-go">${pp.total && pp.done >= pp.total ? CHK : CHEVRON}</span></button>`;
         }).join("")}</div>`;
@@ -509,7 +559,7 @@
       if (!items.length) continue;
       html += `
       <section class="section">
-        <div class="section-head"><span class="s-emoji">${sec.emoji}</span><h3>${esc(sec.title)}</h3><span class="s-hint">${esc(sec.hint)}</span>${edit ? `<button class="mini-edit" data-secedit="${sec.id}" aria-label="Изменить раздел">✎</button>` : ""}</div>
+        <div class="section-head"><span class="s-emoji">${esc(sec.emoji)}</span><h3>${esc(sec.title)}</h3><span class="s-hint">${esc(sec.hint)}</span>${edit ? `<button class="mini-edit" data-secedit="${sec.id}" aria-label="Изменить раздел">✎</button>` : ""}</div>
         <div class="t-list">${items.map((t) => techniqueCard(t, tdy) + (edit ? `<div class="card-edit"><button class="mini-edit" data-techedit="${t.id}">✎ текст</button><button class="mini-edit" data-techhide="${t.id}">🚫 скрыть</button></div>` : "")).join("")}</div>
       </section>`;
     }
@@ -598,7 +648,7 @@
     const done = isDone(t.id, k);
     return `
       <button class="card ${done ? "is-done" : ""}" data-tech="${t.id}" style="--tcolor:${t.accent}">
-        <span class="t-ico">${t.emoji}</span>
+        <span class="t-ico">${esc(t.emoji)}</span>
         <span class="t-body"><span class="t-title">${esc(t.title)}</span><span class="t-when">${esc(t.when)}</span></span>
         ${done ? `<span class="check-dot">${CHK}</span>` : `<span class="t-go">${CHEVRON}</span>`}
       </button>`;
@@ -693,7 +743,7 @@
       if (!t) return;
       ctx = { kind: "technique", title: t.title, accent: t.accent, opts: opts || {}, tech: t };
       slides = C.stepsFull(t).map((step) => ({ tech: t, step }));
-      slides.push({ commit: true, tech: t });
+      if (!takesAction(C.stepsFull(t))) slides.push({ commit: true, tech: t });
       slides.push({ final: true, tech: t });
       start();
     }
@@ -702,18 +752,52 @@
       if (!techs.length) { toast("В программе нет техник — добавь"); setTimeout(() => openProgramsEditor(render_current_view), 500); return; }
       ctx = { kind: "program", title: prog.title, accent: prog.accent, prog };
       slides = [];
+      // Карточка-перебивка между техниками нужна в длинной программе, чтобы не
+      // потеряться. В ежедневном утре из двух техник она только добавляет тап:
+      // название техники и так видно в шапке экрана.
+      const withTransitions = techs.length > 2;
       techs.forEach((t, i) => {
-        if (techs.length > 1) slides.push({ transition: true, tech: t, pos: { i: i + 1, n: techs.length } });
+        if (withTransitions) slides.push({ transition: true, tech: t, pos: { i: i + 1, n: techs.length } });
         C.stepsProgram(t).forEach((step) => slides.push({ tech: t, step, prog: true }));
       });
       // Если в программе шаг дня берётся прямо из её полей (round-day), служебный
       // слайд обязательства не показываем — иначе он спрашивает то же самое дважды.
-      if (prog.commit !== false) slides.push({ commit: true, tech: techs[techs.length - 1] || null, program: prog });
+      // commit:false значит «шаг дня берёт сама техника». Если владелец спрятал
+      // тот экран, страховку возвращаем — иначе стрик нечем закрывать.
+      const asksAction = takesAction(slides.filter((x) => x.step).map((x) => x.step));
+      if (prog.commit !== false || !asksAction) slides.push({ commit: true, tech: techs[techs.length - 1] || null, program: prog });
       slides.push({ final: true, program: prog });
-      start();
+      start(readResume(prog.id));
     }
 
-    function start() { pos = 0; runAnswers = {}; root.hidden = false; document.body.style.overflow = "hidden"; render(); }
+    /* Незаконченное утро запоминается: «Включить трек» уводит в музыкальное
+       приложение, и вернувшись, он должен попасть на тот же экран. Храним два
+       часа и только сегодняшнее. */
+    const RESUME_KEY = "mr.resume", RESUME_MS = 2 * 60 * 60 * 1000;
+    function saveResume() {
+      if (ctx.kind !== "program" || !ctx.prog) return;
+      try { localStorage.setItem(RESUME_KEY, JSON.stringify({ prog: ctx.prog.id, pos, answers: runAnswers,
+                                                               day: todayKey(), ts: Date.now() })); } catch {}
+    }
+    function clearResume() { try { localStorage.removeItem(RESUME_KEY); } catch {} }
+    function readResume(progId) {
+      try {
+        const r = JSON.parse(localStorage.getItem(RESUME_KEY) || "null");
+        if (!r || r.prog !== progId) return null;
+        if (r.day !== todayKey()) return null;              // вчерашнее утро не продолжаем
+        if (Date.now() - (r.ts || 0) > RESUME_MS) return null;
+        return r;
+      } catch { return null; }
+    }
+
+    const takesAction = (steps) => steps.some((st) => (st.fields || []).some((f) => f.action));
+
+    function start(from) {
+      pos = (from && from.pos) || 0;
+      runAnswers = (from && from.answers) || {};
+      if (pos >= slides.length - 1) { pos = 0; runAnswers = {}; }
+      root.hidden = false; document.body.style.overflow = "hidden"; render();
+    }
     function close() { stopStep(); root.hidden = true; document.body.style.overflow = ""; root.innerHTML = ""; render_current_view(); }
     function stopStep() { if (cleanup) { try { cleanup(); } catch {} cleanup = null; } }
     function advance() { stopStep(); if (pos < slides.length) pos++; haptic(10); render(); }
@@ -743,8 +827,8 @@
       const techForKicker = slide.tech || ctx.tech;
       const tpos = ctx.kind === "program" ? curTechPos() : "";
       const kicker = ctx.kind === "program"
-        ? `<span class="k-emoji">${techForKicker ? techForKicker.emoji : "🌅"}</span> ${esc(ctx.title)}${tpos ? ` · ${tpos}` : ""}`
-        : `<span class="k-emoji">${techForKicker ? techForKicker.emoji : "✨"}</span> ${esc(ctx.title)}`;
+        ? `<span class="k-emoji">${esc(techForKicker ? techForKicker.emoji : "🌅")}</span> ${esc(ctx.title)}${tpos ? ` · ${tpos}` : ""}`
+        : `<span class="k-emoji">${esc(techForKicker ? techForKicker.emoji : "✨")}</span> ${esc(ctx.title)}`;
 
       let stage = "", footLabel = "Дальше", footGhost = false;
       if (slide.transition) { stage = stageTransition(slide); footLabel = "Начать технику"; }
@@ -769,6 +853,7 @@
           ${slide.step && (slide.step.type === "timer" || slide.step.type === "breath") ? `<button class="p-skip">Пропустить</button>` : ""}
         </div>`;
 
+      saveResume();
       root.querySelector(".p-close").addEventListener("click", close);
       root.querySelector(".p-next").addEventListener("click", () => {
         const st = slide.step;
@@ -789,16 +874,20 @@
         else if (st.type === "ifthen" && st.mode === "pick") wirePick(slide);
         if (st.type === "affirm" || st.from === "affirmations")
           root.querySelector("[data-afedit]")?.addEventListener("click", () => openAffirmEditor(() => render()));
+        root.querySelector("[data-trackedit]")?.addEventListener("click", () => openTrackEditor(() => render()));
       }
     }
 
     function curTechPos() {
       if (ctx.kind !== "program") return "";
-      const n = progTechs(ctx.prog).length;
+      const techs = progTechs(ctx.prog), n = techs.length;
       if (n <= 1) return "";
-      let idx = 1; for (let i = pos; i >= 0; i--) { if (slides[i].transition) { idx = slides[i].pos.i; break; } }
-      if (slides[pos] && slides[pos].commit) idx = n;
-      return `${idx}/${n}`;
+      const slide = slides[pos];
+      if (slide && slide.commit) return `${n}/${n}`;
+      // Перебивок может не быть, поэтому считаем по технике самого экрана.
+      const tid = slide && slide.tech && slide.tech.id;
+      const i = techs.findIndex((t) => t.id === tid);
+      return `${i >= 0 ? i + 1 : 1}/${n}`;
     }
 
     function stageTransition(slide) {
@@ -820,9 +909,19 @@
       switch (step.type) {
         case "intro": return { html: `<h1 class="p-h1">${esc(tech.title)}</h1><p class="p-body-txt">${esc(step.body)}</p>` };
         case "text": {
-          // from:"affirmations" — экран читает строку из «Моих аффирмаций», а не свой body.
-          const body = step.from === "affirmations" ? affirmationOfDay() : step.body;
-          return { html: `${step.title ? `<h1 class="p-h1">${esc(step.title)}</h1>` : ""}<p class="p-body-txt${step.from === "affirmations" ? " p-claim" : ""}">${esc(body || "")}</p>${step.from === "affirmations" ? `<button class="af-edit" data-afedit>✏️ Мои аффирмации</button>` : ""}` };
+          // from:"affirmations" — экран показывает весь список «Моих аффирмаций»,
+          // чтобы правка в одном месте меняла и его, и технику в библиотеке.
+          if (step.from === "affirmations") return affirmListStage(step);
+          // Ссылку он задаёт сам, но она же приезжает из резервной копии: пускаем
+          // только http(s), чтобы javascript: в href ничего не исполнил.
+          const raw = step.action === "track" ? String(C.pref("trackUrl") || "").trim() : "";
+          const track = /^https?:\/\//i.test(raw) ? raw : "";
+          return { html: `
+            ${step.title ? `<h1 class="p-h1">${esc(step.title)}</h1>` : ""}
+            ${step.note ? `<p class="prompt-note">${esc(step.note)}</p>` : ""}
+            <p class="p-body-txt">${esc(step.body || "")}</p>
+            ${track ? `<a class="track-btn" href="${esc(track)}" target="_blank" rel="noopener noreferrer">▶ Включить трек</a>` : ""}
+            ${step.action === "track" && !track ? `<button class="af-edit" data-trackedit>🎧 Задать ссылку на трек</button>` : ""}` };
         }
         case "ifthen": {
           if (step.mode === "pick") {
@@ -849,11 +948,7 @@
         case "example": return { html: `<h1 class="p-h1">Как это выглядит</h1><div class="quote">${step.meta ? `<div class="q-meta">${esc(step.meta)}</div>` : ""}<div class="q-body">${esc(step.body)}</div></div>` };
         case "try": return { html: `<h1 class="p-h1">${esc(step.title || "Попробуй")}</h1><div class="try-card"><div class="ty-body">${esc(step.body)}</div></div>` };
         case "research": return { html: `<h1 class="p-h1">${esc(step.title || "Что показало исследование")}</h1><div class="study">${step.subtitle ? `<div class="st-sub">${esc(step.subtitle)}</div>` : ""}<div class="st-body">${esc(step.body)}</div>${step.chart ? chartHTML(step.chart) : ""}${step.source ? `<div class="st-source">Источник: <b>${esc(step.source)}</b></div>` : ""}</div>` };
-        case "affirm": {
-          const list = getAffirmations();
-          const items = list.map((s, i) => `<div class="af-line"><span class="af-num">${i + 1}</span><div class="af-text">${esc(s)}</div></div>`).join("");
-          return { html: `<h1 class="p-h1">${esc(step.title || "Мои аффирмации")}</h1>${step.note ? `<p class="prompt-note">${esc(step.note)}</p>` : ""}<div class="af-list">${items || `<div class="empty-note">Список пуст — добавь свои.</div>`}</div><button class="af-edit" data-afedit>✏️ Редактировать</button>` };
-        }
+        case "affirm": return affirmListStage(step);
         case "timer": return { html: timerHTML(step), footLabel: "Дальше", footGhost: true };
         case "breath": return { html: breathHTML(step), footLabel: "Дальше", footGhost: true };
         case "raisebar": {
@@ -867,10 +962,9 @@
             footLabel: "Поднять планку" };
         }
         case "prompt": {
-          const prev = lastAnswers(tech.id) || {};
           const fields = step.fields.map((f) => {
             const cap = f.caption ? `<span class="field-cap">${esc(f.caption)}</span>` : "";
-            return `<div class="field">${cap}<textarea rows="2" data-fid="${f.id}" placeholder="${esc(f.placeholder || "")}">${esc(prefillFor(f, prev))}</textarea></div>`;
+            return `<div class="field">${cap}<textarea rows="2" data-fid="${f.id}" placeholder="${esc(f.placeholder || "")}">${esc(prefillFor(f, tech))}</textarea></div>`;
           }).join("");
           return { html: `<h1 class="p-h1">${esc(step.title)}</h1>${step.note ? `<p class="prompt-note">${esc(step.note)}</p>` : ""}<div class="fields">${fields}</div>`, footLabel: "Сохранить и дальше" };
         }
@@ -878,13 +972,19 @@
       }
     }
 
+    function affirmListStage(step) {
+      const items = C.affirmations().map((t, i) =>
+        `<div class="af-line"><span class="af-num">${i + 1}</span><div class="af-text">${esc(t)}</div></div>`).join("");
+      return { html: `<h1 class="p-h1">${esc(step.title || "Мои аффирмации")}</h1>${step.note ? `<p class="prompt-note">${esc(step.note)}</p>` : ""}<div class="af-list">${items || `<div class="empty-note">Список пуст — добавь свои.</div>`}</div><button class="af-edit" data-afedit>✏️ Редактировать</button>` };
+    }
+
     /* prefill: "tomorrow" — из вечернего «Завтра первым делом я…»;
        "last" — прошлый ответ на это же поле; иначе пусто/значение по умолчанию. */
-    function prefillFor(f, prev) {
-      if (f.prefill === "tomorrow") return latestTomorrow() || prev[f.id] || f.value || "";
-      if (f.prefill === "last" || f.remember) return prev[f.id] || f.value || "";
+    function prefillFor(f, tech) {
+      const last = lastAnswerFor(tech.id, f.id);
+      if (f.prefill === "tomorrow") return latestTomorrow() || last || f.value || "";
       if (f.prefill === "none") return f.value || "";
-      return prev[f.id] || f.value || "";
+      return last || f.value || "";
     }
 
     function applyRaiseBar() {
@@ -980,7 +1080,7 @@
     }
 
     function breathHTML(step) {
-      return `<div class="breath-wrap"><div class="breath-orb" id="orb" style="transform:scale(.55)"><span id="orbnum"></span></div><div class="breath-phase" id="bphase">Приготовься…</div><div class="breath-sub" id="bsub">Цикл 1 из ${step.cycles || 1}</div></div>`;
+      return `${step.title ? `<h1 class="p-h1">${esc(step.title)}</h1>` : ""}<div class="breath-wrap"><div class="breath-orb" id="orb" style="transform:scale(.55)"><span id="orbnum"></span></div><div class="breath-phase" id="bphase">Приготовься…</div><div class="breath-sub" id="bsub">Цикл 1 из ${step.cycles || 1}</div></div>`;
     }
     function runBreath(step) {
       const pattern = step.pattern || [], cycles = step.cycles || 1;
@@ -1000,30 +1100,57 @@
       cleanup = () => clearInterval(iv);
     }
 
+    // «Гонг» — конец утренней программы. Не «готово», а звонок к началу боя.
+    function gongStepLine() {
+      const saved = (getAction() || "").trim();
+      const typed = (runAnswers.wish || "").trim();
+      // Показываем то, что реально взято на день: если он отказался заменять
+      // утренний шаг, «когда» из этого прогона к нему уже не относится.
+      if (saved && typed && saved !== typed) return C.ui("gongStep", { "шаг": saved });
+      const wish = typed || saved;
+      if (!wish) return "";
+      const when = (runAnswers.when || "").trim();
+      return C.ui("gongStep", { "шаг": when ? `${wish} · ${when}` : wish });
+    }
+
     function renderFinal(slide) {
-      if (ctx.kind === "program" && slide.program) { slide.program.techniqueIds.forEach(markDone); markProgramDone(); }
+      if (ctx.kind === "program" && slide.program) { progTechs(slide.program).forEach((t) => markDone(t.id)); markProgramDone(); }
       else if (slide.tech) { markDone(slide.tech.id); }
       const streak = computeStreak();
       const isProg = ctx.kind === "program";
+      const isMorning = isProg && ctx.prog && ctx.prog.weekly !== true;
       const isBar = ctx.tech && ctx.tech.id === "bar-shift";
+      const stepLine = isMorning ? gongStepLine() : "";
       const action = getAction();
+      const headline = isMorning ? C.ui("gongTitle")
+                     : isProg ? `${ctx.title} — пройдено`
+                     : isBar ? "Планка сдвинута" : "Готово";
+      // Строка дня может быть пустой: пустой абзац на экране не рисуем.
+      const sub = isMorning ? C.dayLineFor(new Date().getDay())
+                : isProg ? (ctx.prog.subtitle || "")
+                : isBar ? `Новый уровень: ${fmtMoney(goal.target)}. Пол не опускается.`
+                : slide.tech ? `${slide.tech.title} — отмечено.` : "";
       root.innerHTML = `
         <div class="player-top"><button class="p-close" aria-label="Закрыть">✕</button><div class="p-progress"><i style="width:100%; --pcolor:${ctx.accent}"></i></div><div class="p-count">✓</div></div>
-        <div class="done-screen">
-          <div class="done-emoji">${isProg ? "🌅" : (isBar ? "📈" : (slide.tech ? slide.tech.emoji : "✅"))}</div>
-          <h2>${isProg ? esc(C.ui("doneProgTitle")) : (isBar ? "Планка сдвинута" : "Готово")}</h2>
-          <p>${isBar ? `Новый уровень: ${esc(fmtMoney(goal.target))}. Пол не опускается.` : (isProg ? esc(C.ui("doneProgSub")) : esc((slide.tech && slide.tech.title) || "") + " — отмечено.")}</p>
-          ${action ? `<div class="done-action">🎯 ${esc(action)}</div>` : ""}
+        <div class="done-screen${isMorning ? " gong" : ""}">
+          <div class="done-emoji">${esc(isMorning ? "🔔" : (isProg ? (ctx.prog.emoji || "📅") : (isBar ? "📈" : (slide.tech ? slide.tech.emoji : "✅"))))}</div>
+          <h2>${esc(headline)}</h2>
+          ${sub ? `<p>${esc(sub)}</p>` : ""}
+          ${isMorning
+            ? (stepLine ? `<div class="done-action">🎯 ${esc(stepLine)}</div>` : "")
+            : (action ? `<div class="done-action">🎯 ${esc(action)}</div>` : "")}
           ${streak > 0 ? `<div class="streak-pill">🔥 ${streak} ${plural(streak, "день", "дня", "дней")} подряд · ${esc(C.ui("streakSuffix"))}</div>` : ""}
-          <button class="p-next" style="--pcolor:${ctx.accent}; max-width:280px; margin-top:22px">На главную</button>
+          <button class="p-next" style="--pcolor:${ctx.accent}; max-width:280px; margin-top:22px">${isMorning ? esc(C.ui("gongBtn")) : "На главную"}</button>
         </div>`;
+      clearResume();
       beep(720, 0.18); haptic([15, 40, 15]);
       root.querySelector(".p-close").addEventListener("click", close);
       root.querySelector(".p-next").addEventListener("click", close);
     }
 
     document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !root.hidden) close(); });
-    return { openTechnique, openProgram, close, isOpen: () => !root.hidden };
+    return { openTechnique, openProgram, close, isOpen: () => !root.hidden,
+             hasResume: (progId) => !!readResume(progId), dropResume: clearResume };
   })();
 
   /* ═════════════════════════════════════════════════════════════════════════
@@ -1117,7 +1244,7 @@
         return `${q ? `<div class="jr-q">${esc(q)}</div>` : ""}<div class="jr-line">${esc(j.values[k])}</div>`;
       }).join("");
       if (!lines) return "";
-      return `<div class="jr"><div class="jr-head"><span class="jr-title">${t ? t.emoji + " " + esc(t.title) : "Техника"}</span><span class="jr-date">${esc(shortDate(j.date))}</span></div>${lines}</div>`;
+      return `<div class="jr"><div class="jr-head"><span class="jr-title">${t ? esc(t.emoji) + " " + esc(t.title) : "Техника"}</span><span class="jr-date">${esc(shortDate(j.date))}</span></div>${lines}</div>`;
     }).join("")}</div>`;
   }
   function shortDate(k) { const [y, m, d] = k.split("-").map(Number); return new Date(y, m - 1, d).toLocaleDateString("ru-RU", { day: "numeric", month: "short" }); }
@@ -1138,6 +1265,10 @@
           <button class="chip" id="edit-ifthen">Изменить</button></div>
         <div class="set-row"><div class="sr-main"><div class="sr-title">Мои аффирмации</div><div class="sr-desc">${C.affirmations().length} ${plural(C.affirmations().length, "строка", "строки", "строк")}${C.affirmCustom() ? " · свои" : " · образец"}</div></div>
           <button class="chip" id="edit-affirm">Изменить</button></div>
+        <div class="set-row"><div class="sr-main"><div class="sr-title">Строки дня</div><div class="sr-desc">${esc(C.dayLineFor(new Date().getDay()) || "—")}</div></div>
+          <button class="chip" id="edit-daylines">Изменить</button></div>
+        <div class="set-row"><div class="sr-main"><div class="sr-title">Трек выхода</div><div class="sr-desc">${C.pref("trackUrl") ? "ссылка задана · кнопка включена" : "ссылки нет · кнопки на экране нет"}</div></div>
+          <button class="chip" id="edit-track">Изменить</button></div>
       </div>
 
       <div class="set-group">
@@ -1198,6 +1329,8 @@
     document.getElementById("edit-goal").addEventListener("click", editGoalSheet);
     document.getElementById("edit-ifthen").addEventListener("click", () => openIfThenEditor(renderSettings));
     document.getElementById("edit-affirm").addEventListener("click", () => openAffirmEditor(renderSettings));
+    document.getElementById("edit-daylines").addEventListener("click", () => openDayLinesEditor(renderSettings));
+    document.getElementById("edit-track").addEventListener("click", () => openTrackEditor(renderSettings));
     document.getElementById("set-defprog").addEventListener("change", (e) => { C.setPref("defaultProgram", e.target.value); toast("Сохранено"); });
     document.getElementById("set-wday").addEventListener("change", (e) => { C.setPref("weeklyDay", Number(e.target.value)); toast("Сохранено"); });
     document.getElementById("set-editmode").addEventListener("change", (e) => { C.setPref("editMode", e.target.checked); toast(e.target.checked ? "Режим правки включён" : "Режим правки выключён"); });
@@ -1234,7 +1367,7 @@
       <label class="field"><span class="field-cap">Когда применять</span><input class="inp" data-tk="when" value="${esc(t.when || "")}"></label>
       <label class="field"><span class="field-cap">Строка перед началом</span><textarea rows="2" class="ta" data-tk="tagline">${esc(t.tagline || "")}</textarea></label>
       <label class="field"><span class="field-cap">Раздел</span>
-        <select data-tk="section">${SECTIONS().map((s) => `<option value="${s.id}" ${s.id === t.section ? "selected" : ""}>${s.emoji} ${esc(s.title)}</option>`).join("")}</select></label>
+        <select data-tk="section">${SECTIONS().map((s) => `<option value="${s.id}" ${s.id === t.section ? "selected" : ""}>${esc(s.emoji)} ${esc(s.title)}</option>`).join("")}</select></label>
       <label class="ed-check"><input type="checkbox" id="te-hide" ${t.hidden ? "checked" : ""}> скрыть с главной</label>
       <div class="ci-btns">
         <button class="sheet-btn danger-soft" id="te-reset">Сбросить к исходному</button>
@@ -1245,14 +1378,11 @@
         const patch = {};
         wrap.querySelectorAll("[data-tk]").forEach((el) => { patch[el.dataset.tk] = el.value.trim(); });
         if (!patch.title) { toast("Название не может быть пустым"); return; }
-        patch.hidden = wrap.querySelector("#te-hide").checked;
+        patch.hidden = wrap.querySelector("#te-hide").checked ? true : undefined;
         C.patchTech(id, patch); close(); back(); toastUndo("Сохранено", back);
       });
       wrap.querySelector("#te-reset").addEventListener("click", () => {
-        const src = C.srcTech(id) || {};
-        C.patchTech(id, { title: src.title, subtitle: src.subtitle, emoji: src.emoji, when: src.when,
-                          tagline: src.tagline, section: src.section, hidden: false });
-        close(); back(); toastUndo("Вернул исходное", back);
+        C.resetTech(id); close(); back(); toastUndo("Вернул исходное", back);
       });
     });
   }
@@ -1267,14 +1397,20 @@
       <label class="field"><span class="field-cap">Эмодзи</span><input class="inp" data-sek="emoji" value="${esc(sec.emoji || "")}"></label>
       <label class="field"><span class="field-cap">Подсказка справа</span><input class="inp" data-sek="hint" value="${esc(sec.hint || "")}"></label>
       <label class="ed-check"><input type="checkbox" id="se-hide" ${sec.hidden ? "checked" : ""}> скрыть раздел</label>
-      <button class="sheet-btn" id="se-save">Сохранить</button>
+      <div class="ci-btns">
+        <button class="sheet-btn danger-soft" id="se-reset">Сбросить к исходному</button>
+        <button class="sheet-btn" id="se-save">Сохранить</button>
+      </div>
     `, (wrap, close) => {
       wrap.querySelector("#se-save").addEventListener("click", () => {
         const patch = {};
         wrap.querySelectorAll("[data-sek]").forEach((el) => { patch[el.dataset.sek] = el.value.trim(); });
         if (!patch.title) { toast("Название не может быть пустым"); return; }
-        patch.hidden = wrap.querySelector("#se-hide").checked;
+        patch.hidden = wrap.querySelector("#se-hide").checked ? true : undefined;
         C.patchSection(id, patch); close(); back(); toastUndo("Сохранено", back);
+      });
+      wrap.querySelector("#se-reset").addEventListener("click", () => {
+        C.resetSection(id); close(); back(); toastUndo("Вернул исходное", back);
       });
     });
   }
@@ -1288,16 +1424,17 @@
       const p = C.program(pid); if (!p) return "";
       const ids = p.techniqueIds || [];
       const inside = ids.map((id, i) => { const t = byId(id); return t ? `
-        <div class="ord-row"><span class="ord-emoji">${t.emoji}</span><span class="ord-title">${esc(t.title)}</span>
+        <div class="ord-row"><span class="ord-emoji">${esc(t.emoji)}</span><span class="ord-title">${esc(t.title)}</span>
           <button class="chip ghost" data-up="${i}" ${i === 0 ? "disabled" : ""}>↑</button>
           <button class="chip ghost" data-down="${i}" ${i === ids.length - 1 ? "disabled" : ""}>↓</button>
           <button class="chip ghost danger-soft" data-rm="${i}">✕</button></div>` : ""; }).join("");
       const rest = TECHNIQUES().filter((t) => !ids.includes(t.id))
-        .map((t) => `<option value="${t.id}">${t.emoji} ${esc(t.title)}</option>`).join("");
+        .map((t) => `<option value="${t.id}">${esc(t.emoji)} ${esc(t.title)}</option>`).join("");
       return `
         <label class="field"><span class="field-cap">Название</span><input class="inp" id="pe-title" value="${esc(p.title)}"></label>
         <div class="ord">${inside || `<div class="empty-note">Пока пусто — добавь технику.</div>`}</div>
         <div class="ord-add"><select id="pe-add">${rest}</select><button class="chip" id="pe-addbtn">＋ Добавить</button></div>
+        <button class="chip ghost danger-soft" id="pe-reset">Сбросить программу к исходной</button>
         <div class="sheet-sub">Экранов: ${programSteps(p).length} · ≈ ${Math.max(1, Math.round(estimateSeconds(programSteps(p), p.commit !== false) / 60))} мин</div>`;
     };
     openModal(`
@@ -1319,6 +1456,9 @@
           ids.splice(+b.dataset.rm, 1); save(ids); }));
         wrap.querySelector("#pe-addbtn")?.addEventListener("click", () => {
           const v = wrap.querySelector("#pe-add").value; if (!v) return; ids.push(v); save(ids); });
+        wrap.querySelector("#pe-reset")?.addEventListener("click", () => {
+          C.resetProgram(cur); redraw(); if (onSaved) onSaved(); toastUndo("Вернул исходный состав", onSaved);
+        });
         wrap.querySelector("#pe-title")?.addEventListener("change", (e) => {
           const v = e.target.value.trim(); if (!v) { toast("Название не может быть пустым"); return; }
           C.patchProgram(cur, { title: v }); if (onSaved) onSaved(); });
@@ -1341,9 +1481,9 @@
       <button class="sheet-btn" id="ui-save">Сохранить</button>
     `, (wrap, close) => {
       wrap.querySelector("#ui-save").addEventListener("click", () => {
-        wrap.querySelectorAll("[data-ui]").forEach((el) => {
+        C.batch(() => wrap.querySelectorAll("[data-ui]").forEach((el) => {
           const v = el.value.trim(); C.setUi(el.dataset.ui, v || null);
-        });
+        }));
         close(); toastUndo("Тексты сохранены", onSaved); if (onSaved) onSaved();
       });
     });
@@ -1444,7 +1584,8 @@
   }
   function doReset() {
     if (!confirm("Удалить весь прогресс, журнал, стрик и цель? Это необратимо.")) return;
-    history = {}; journal = []; goal = null; saveHistory(); saveJournal(); localStorage.removeItem(K.goal);
+    history = {}; journal = []; goal = null; saveHistory(); saveJournal();
+    localStorage.removeItem(K.goal); localStorage.removeItem("mr.resume");
     ensureGoal(); toast("Сброшено"); go("home");
   }
 
