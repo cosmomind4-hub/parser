@@ -61,7 +61,7 @@
     raisebarNote:  "Новая планка — пояснение",
   };
 
-  const PREF_DEFAULTS = { defaultProgram: "morning-charge", weeklyDay: 0, editMode: false, trackUrl: "" };
+  const PREF_DEFAULTS = { defaultProgram: "morning-charge", weeklyDay: 0, editMode: false, trackUrl: "", trackMode: "builtin" };
 
   /* ── Слой правок ───────────────────────────────────────────────────────────
      Слой держит три разные вещи:
@@ -87,8 +87,17 @@
 
   // Миграция v3.1 → v3.2: id программ больше не привязаны к минутам.
   const PROG_RENAMES = { "morning-5": "morning-charge" };
+  // Миграция v3.3 → v3.4: появился встроенный трек. У кого уже стояла своя
+  // ссылка — тот и остаётся на ней, иначе обновление молча подменит ему трек.
+  function seedTrackMode(o) {
+    if (!o || !o.prefs) return false;
+    if (o.prefs.trackMode === undefined && typeof o.prefs.trackUrl === "string" && o.prefs.trackUrl) {
+      o.prefs.trackMode = "link"; return true;
+    }
+    return false;
+  }
   (function migrate() {
-    let changed = false;
+    let changed = seedTrackMode(ov);
     if (ov.prefs && PROG_RENAMES[ov.prefs.defaultProgram]) {
       ov.prefs.defaultProgram = PROG_RENAMES[ov.prefs.defaultProgram]; changed = true;
     }
@@ -315,6 +324,7 @@
     try { localStorage.removeItem("mr.resume"); } catch {}
     ov = Object.assign(blank(), read(K.overlay, {}));
     for (const kk of ["ui", "prefs", "sections", "techniques", "programs"]) if (!ov[kk] || typeof ov[kk] !== "object") ov[kk] = {};
+    if (seedTrackMode(ov)) write(K.overlay, ov);   // копия с версии до встроенного трека
     rebuild();
     return n;
   }

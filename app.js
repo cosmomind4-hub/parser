@@ -146,6 +146,45 @@
     return "";
   }
 
+  /* ── Трек выхода ──────────────────────────────────────────────────────────
+     Трек должен играть не один экран, а весь выход: ты его включаешь на первом
+     экране и под него же бьёшь по воздуху. Поэтому аудио живёт отдельно от
+     экранов плеера и глохнет только на «Гонге» или когда ты вышел. ───────── */
+  const TRACK_SRC = "audio/walkout.m4a";
+  const Track = (function () {
+    let el = null, subs = [];
+    function node() {
+      if (!el) {
+        el = new Audio(TRACK_SRC);
+        el.preload = "none";
+        el.addEventListener("timeupdate", fire);
+        el.addEventListener("play", fire);
+        el.addEventListener("pause", fire);
+        el.addEventListener("ended", fire);
+        el.addEventListener("error", () => { fire(); });
+      }
+      return el;
+    }
+    function fire() { subs.forEach((f) => { try { f(); } catch {} }); }
+    return {
+      src: TRACK_SRC,
+      playing: () => !!el && !el.paused && !el.ended && !el.error,
+      time: () => (el ? el.currentTime || 0 : 0),
+      duration: () => (el && isFinite(el.duration) ? el.duration : 0),
+      failed: () => !!(el && el.error),
+      async toggle() {
+        const a = node();
+        if (a.error) a.load();                  // после сбоя даём ещё попытку: сеть могла вернуться
+        if (a.paused || a.ended || a.error) { try { await a.play(); } catch { fire(); } } else a.pause();
+        fire();
+      },
+      seek(frac) { const a = node(); const d = a.duration; if (isFinite(d) && d > 0) { a.currentTime = Math.max(0, Math.min(d, d * frac)); fire(); } },
+      stop() { if (el) { el.pause(); el.currentTime = 0; } fire(); },
+      on(f) { subs.push(f); return () => { subs = subs.filter((x) => x !== f); }; },
+    };
+  })();
+  const fmtClockSec = (s) => { s = Math.max(0, Math.round(s || 0)); return `${Math.floor(s / 60)}:${pad(s % 60)}`; };
+
   /* ── Личные списки ─────────────────────────────────────────────────────────── */
   const getAffirmations = () => C.affirmations();
 
@@ -203,21 +242,37 @@
     openModal(`
       <div class="sheet-grip"></div>
       <h2 class="sheet-h">Трек выхода</h2>
-      <p class="sheet-sub">Ссылка на песню в любом сервисе. Кнопка «Включить трек» на экране «Выхода» откроет её; музыка играет в своём приложении до конца утра. Без ссылки кнопки нет.</p>
+      <p class="sheet-sub">Встроенный трек играет прямо в приложении и не глохнет при переходе на следующий экран — под него же идёт бой с тенью. Либо своя ссылка: откроется в стороннем приложении.</p>
+      <label class="field"><span class="field-cap">Что включать</span>
+        <select class="inp" id="tr-mode">
+          <option value="builtin"${C.pref("trackMode") === "builtin" ? " selected" : ""}>Встроенный трек (выход Макгрегора, 3:46)</option>
+          <option value="link"${C.pref("trackMode") === "link" ? " selected" : ""}>Своя ссылка</option>
+          <option value="off"${C.pref("trackMode") === "off" ? " selected" : ""}>Без трека</option>
+        </select></label>
       <label class="field"><span class="field-cap">Ссылка</span>
         <input class="inp" id="tr-url" inputmode="url" placeholder="https://…" value="${esc(String(C.pref("trackUrl") || ""))}"></label>
       <div class="ci-btns">
-        <button class="sheet-btn danger-soft" id="tr-clear">Убрать</button>
+        <button class="sheet-btn danger-soft" id="tr-clear">Убрать ссылку</button>
         <button class="sheet-btn" id="tr-save">Сохранить</button>
       </div>
     `, (wrap, close) => {
       wrap.querySelector("#tr-save").addEventListener("click", () => {
         const v = wrap.querySelector("#tr-url").value.trim();
+        const m = wrap.querySelector("#tr-mode").value;
         if (v && !/^https?:\/\//i.test(v)) { toast("Ссылка должна начинаться с http:// или https://"); return; }
-        C.setPref("trackUrl", v); close(); toast(v ? "Трек сохранён" : "Ссылка убрана"); if (onSaved) onSaved();
+        if (m === "link" && !v) { toast("Для своей ссылки нужна сама ссылка"); return; }
+        // Переключили источник — глушим то, что играет сейчас, иначе трек
+        // останется в фоне при выключенном плеере.
+        if (m !== "builtin") Track.stop();
+        C.setPref("trackUrl", v); C.setPref("trackMode", m); close();
+        toast(m === "builtin" ? "Встроенный трек" : m === "link" ? "Трек сохранён" : "Трек выключен");
+        if (onSaved) onSaved();
       });
       wrap.querySelector("#tr-clear").addEventListener("click", () => {
-        C.setPref("trackUrl", ""); close(); toast("Ссылка убрана"); if (onSaved) onSaved();
+        const wasLink = C.pref("trackMode") === "link";
+        C.setPref("trackUrl", ""); if (wasLink) C.setPref("trackMode", "off");
+        if (wasLink) Track.stop();            // встроенный трек ссылкой не управляется
+        close(); toast("Ссылка убрана"); if (onSaved) onSaved();
       });
     });
   }
@@ -1057,7 +1112,7 @@
       if (pos >= slides.length - 1) { pos = 0; runAnswers = {}; }
       root.hidden = false; document.body.style.overflow = "hidden"; render();
     }
-    function close() { stopStep(); root.hidden = true; document.body.style.overflow = ""; root.innerHTML = ""; render_current_view(); }
+    function close() { stopStep(); Track.stop(); root.hidden = true; document.body.style.overflow = ""; root.innerHTML = ""; render_current_view(); }
     function stopStep() { if (cleanup) { try { cleanup(); } catch {} cleanup = null; } }
     function advance() { stopStep(); if (pos < slides.length) pos++; haptic(10); render(); }
 
@@ -1134,6 +1189,7 @@
         if (st.type === "affirm" || st.from === "affirmations")
           root.querySelector("[data-afedit]")?.addEventListener("click", () => openAffirmEditor(() => render()));
         root.querySelector("[data-trackedit]")?.addEventListener("click", () => openTrackEditor(() => render()));
+        if (st.action === "track" && C.pref("trackMode") === "builtin") wireTrack();
       }
     }
 
@@ -1147,6 +1203,50 @@
       const tid = slide && slide.tech && slide.tech.id;
       const i = techs.findIndex((t) => t.id === tid);
       return `${i >= 0 ? i + 1 : 1}/${n}`;
+    }
+
+    // Встроенный плеер: одна большая кнопка, время и полоска — больше на экране
+    // в 6 утра ничего и не нужно.
+    function trackPlayerHTML() {
+      const on = Track.playing(), d = Track.duration(), t = Track.time();
+      const pct = d > 0 ? Math.min(100, (t / d) * 100) : 0;
+      return `
+        <div class="track-player${on ? " on" : ""}" id="trk">
+          <button class="trk-play" data-trk-play aria-label="${on ? "Пауза" : "Играть"}">${on ? "⏸" : "▶"}</button>
+          <div class="trk-body">
+            <div class="trk-bar" data-trk-bar><i style="width:${pct}%"></i></div>
+            <div class="trk-time"><span>${fmtClockSec(t)}</span><span>${d > 0 ? fmtClockSec(d - t) : "выход"}</span></div>
+          </div>
+        </div>
+        <p class="trk-err" id="trk-err"${Track.failed() ? "" : " hidden"}>Трек не открылся. Проверь файл ${esc(Track.src)} или поставь свою ссылку кнопкой ниже.</p>`;
+    }
+    // Плеер обновляется сам, без перерисовки экрана: перерисовка сбросила бы
+    // анимацию и фокус, а трек тикает каждую секунду.
+    function wireTrack() {
+      const box = root.querySelector("#trk"); if (!box) return;
+      const paint = () => {
+        const b = root.querySelector("#trk"); if (!b) return;
+        const on = Track.playing(), d = Track.duration(), t = Track.time();
+        b.classList.toggle("on", on);
+        const btn = b.querySelector(".trk-play");
+        btn.textContent = on ? "⏸" : "▶";
+        btn.setAttribute("aria-label", on ? "Пауза" : "Играть");
+        b.querySelector(".trk-bar i").style.width = (d > 0 ? Math.min(100, (t / d) * 100) : 0) + "%";
+        const times = b.querySelectorAll(".trk-time span");
+        times[0].textContent = fmtClockSec(t);
+        times[1].textContent = d > 0 ? fmtClockSec(d - t) : "выход";
+        const err = root.querySelector("#trk-err");
+        if (err) err.hidden = !Track.failed();   // иначе про сломанный файл узнать неоткуда
+      };
+      const off = Track.on(paint);
+      box.querySelector("[data-trk-play]").addEventListener("click", () => { haptic(12); Track.toggle(); });
+      box.querySelector("[data-trk-bar]").addEventListener("click", (e) => {
+        const r = e.currentTarget.getBoundingClientRect();
+        Track.seek((e.clientX - r.left) / r.width);
+      });
+      const prev = cleanup;
+      cleanup = () => { off(); if (prev) try { prev(); } catch {} };   // трек не глушим: он играет дальше
+      paint();
     }
 
     function stageTransition(slide) {
@@ -1174,13 +1274,15 @@
           // Ссылку он задаёт сам, но она же приезжает из резервной копии: пускаем
           // только http(s), чтобы javascript: в href ничего не исполнил.
           const raw = step.action === "track" ? String(C.pref("trackUrl") || "").trim() : "";
-          const track = /^https?:\/\//i.test(raw) ? raw : "";
+          const link = /^https?:\/\//i.test(raw) ? raw : "";
+          const mode = step.action === "track" ? C.pref("trackMode") : "off";
           return { html: `
             ${step.title ? `<h1 class="p-h1">${esc(step.title)}</h1>` : ""}
             ${step.note ? `<p class="prompt-note">${esc(step.note)}</p>` : ""}
             <p class="p-body-txt">${esc(step.body || "")}</p>
-            ${track ? `<a class="track-btn" href="${esc(track)}" target="_blank" rel="noopener noreferrer">▶ Включить трек</a>` : ""}
-            ${step.action === "track" && !track ? `<button class="af-edit" data-trackedit>🎧 Задать ссылку на трек</button>` : ""}` };
+            ${mode === "builtin" ? trackPlayerHTML() : ""}
+            ${mode === "link" && link ? `<a class="track-btn" href="${esc(link)}" target="_blank" rel="noopener noreferrer">▶ Включить трек</a>` : ""}
+            ${step.action === "track" ? `<button class="af-edit" data-trackedit>${mode === "link" && !link ? "🎧 Задать ссылку на трек" : "🎧 Трек выхода"}</button>` : ""}` };
         }
         case "ifthen": {
           if (step.mode === "pick") {
@@ -1373,6 +1475,7 @@
     }
 
     function renderFinal(slide) {
+      Track.stop();                      // «Гонг» — трек своё отыграл
       if (ctx.kind === "program" && slide.program) { progTechs(slide.program).forEach((t) => markDone(t.id)); markProgramDone(); }
       else if (slide.tech) { markDone(slide.tech.id); }
       const streak = computeStreak();
@@ -1531,7 +1634,7 @@
           <button class="chip" id="edit-affirm">Изменить</button></div>
         <div class="set-row"><div class="sr-main"><div class="sr-title">Строки дня</div><div class="sr-desc">${esc(C.dayLineFor(new Date().getDay()) || "—")}</div></div>
           <button class="chip" id="edit-daylines">Изменить</button></div>
-        <div class="set-row"><div class="sr-main"><div class="sr-title">Трек выхода</div><div class="sr-desc">${C.pref("trackUrl") ? "ссылка задана · кнопка включена" : "ссылки нет · кнопки на экране нет"}</div></div>
+        <div class="set-row"><div class="sr-main"><div class="sr-title">Трек выхода</div><div class="sr-desc">${{ builtin: "встроенный трек · играет в приложении", link: C.pref("trackUrl") ? "своя ссылка · откроется в стороннем приложении" : "ссылка не задана", off: "выключен" }[C.pref("trackMode")] || "выключен"}</div></div>
           <button class="chip" id="edit-track">Изменить</button></div>
       </div>
 

@@ -639,3 +639,26 @@ button, .card, .tab { transition: transform .12s var(--ease), background .2s var
 .checkin-card.pending .ci-tap { flex: 1; min-width: 0; text-align: left; background: none;
   border: 0; color: inherit; font: inherit; padding: 14px 4px 14px 16px; cursor: pointer; }
 .checkin-card.pending .ci-edit { align-self: center; margin-right: 12px; }
+
+/* ── v3.4: встроенный плеер трека ───────────────────────────────────────── */
+.track-player {
+  display: flex; align-items: center; gap: 14px;
+  margin: 22px auto 0; max-width: 420px;
+  padding: 14px 16px; border-radius: 18px;
+  background: var(--surface); border: 1px solid var(--line);
+  transition: border-color .2s, box-shadow .2s;
+}
+.track-player.on { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent); }
+.trk-play {
+  flex: none; width: 54px; height: 54px; border-radius: 50%;
+  border: none; background: var(--accent); color: var(--on-accent, #fff);
+  font-size: 22px; line-height: 1; cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+}
+.trk-play:active { transform: scale(.94); }
+.trk-body { flex: 1 1 auto; min-width: 0; }
+.trk-bar { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; cursor: pointer; }
+.trk-bar i { display: block; height: 100%; background: var(--accent); border-radius: 3px; transition: width .2s linear; }
+.trk-time { display: flex; justify-content: space-between; margin-top: 7px; font-size: 12px; opacity: .62; font-variant-numeric: tabular-nums; }
+.trk-err[hidden] { display: none; }
+.trk-err { margin: 10px auto 0; max-width: 420px; font-size: 13px; color: #d9534f; text-align: center; }
